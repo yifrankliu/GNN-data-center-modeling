@@ -34,8 +34,24 @@ python -m dcsim generate --preset base --set heterogeneity=0.05 --set days=3 --n
 python -m dcsim plots --preset base --out docs         # the sanity plots below
 python -m dcsim list                                   # presets and every default
 streamlit run app.py                                   # interactive explorer + export
-pytest                                                 # 50+ tests, about 45 s
+pytest                                                 # 64 tests, about 50 s
 ```
+
+## Validation experiments
+
+`experiments/` holds three small untuned baselines (per-node ridge, flattened MLP, GCN) and the
+sweeps that check the generator's knobs do what they should. Results, with a table and a plot
+per experiment, are in [docs/results.md](docs/results.md).
+
+```bash
+python -m experiments.run --exp coupling --workers 4   # one experiment (about 3 min)
+python -m experiments.run --exp all --workers 4        # everything (about 45 min on 4 cores)
+python -m experiments.diagnostics                      # ridge with nonlinear features
+python -m experiments.report                           # rebuild docs/img and the tables in docs/results.md
+```
+
+Finished runs are cached in `experiments/results/runs.jsonl` (in git) and skipped on a rerun.
+The baselines use plain `torch` on the numpy arrays; `torch_geometric` is only needed for the PyG `Data` object.
 
 ## Loading data
 
@@ -355,3 +371,9 @@ Choices made where the brief left room:
   for that dataset; `influence` combines every path into one chip-by-chip gain matrix.
 - **The run starts on a Tuesday** so that validation and test both mix a weekday and a weekend day.
 - **Base heterogeneity is 2 %** (and `hetero_high` 10 %). See docs/results.md for why.
+- **`r_chip` is 0.14 K/W** so that the base preset just reaches the 90 C throttle limit at peak
+  load (a handful of samples) and `coupling_high` throttles about 0.4 % of the time.
+
+One consequence worth knowing: at the default scales, recirculation mostly moves temperature
+*levels* (a 5 C inlet gradient across the rack) and intra-server coupling carries most of the
+minute-to-minute cross-chip effect. docs/results.md (end of section 2) has the numbers.

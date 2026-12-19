@@ -78,7 +78,7 @@ attention map against.
 
 | parameter | physical effect | effect on models (from the baselines) |
 |---|---|---|
-| `recirculation_scale` | exhaust of one server warms the inlet of others, mostly upward and toward row ends | information a chip's own features do not contain; helps graph and flattened models |
+| `recirculation_scale` | exhaust of one server warms the inlet of others, mostly upward and toward row ends | shifts temperature levels by several degrees but is slow and spread over many servers, so it adds little to one-minute error at scale 1. Use 2 to 3 (with `intra_server_coupling=0`), or a longer horizon, to study it |
 | `intra_server_coupling` | downstream chips breathe air preheated by upstream chips; neighbours conduct | the stronger of the two couplings for next-step error; directional (upstream to downstream) |
 | `heterogeneity` | each chip gets its own R, C, sensor offset; each server its own airflow | hurts any model that shares weights across chips; per-node models do not care |
 | `scheduler_policy` | `pack` loads whole servers, `spread` scatters, `random` is in between | changes how correlated neighbouring loads are, not the physics |
@@ -101,6 +101,23 @@ temperature with one snapshot of features per node:
 - A GCN trained on the ridge residuals is never worse than either part.
 - Giving each node two or three samples of its own history shrinks every gap: a chip can infer
   much of its neighbours' effect from its own recent trajectory.
+
+Four results that should change how you design the real comparison:
+
+- **Compare the GNN with the same network without edges, not only with ridge.** At base
+  coupling the GCN beats ridge by 0.28 C, but a GCN with no edges already gets 0.21 of that.
+  Ridge loses mainly because it is linear, not because it lacks a graph: a chip at equilibrium
+  under warmer air looks to a linear model like a chip about to cool, and a nonlinear model
+  learns to ignore small imbalances (results.md, Diagnostics). Message passing itself is worth 0.07 C at base and
+  0.14 C at `coupling_high`, and 0.01 C at zero coupling.
+- **The flattened MLP is the bar to beat** (0.18 C at base against 0.26 for the GCN) once it has
+  a week of data. With one day it is by far the worst model (1.35 C), at three days it is
+  level with ridge, and the GCN is the best at both.
+- **At server and rack level the three models tie.** Chip level is where model class matters.
+- **Zero-shot transfer works to layout B and fails to layout C** (1.40 C, worse than
+  persistence). The cause is the position features: `slot_frac` means something else when a
+  server has two chips instead of four. Without position features, transfer to C works
+  (0.48 C). For transfer experiments pass `include_static=False` or build layout-free features.
 
 ## 6. Suggested experiments for the real models
 
