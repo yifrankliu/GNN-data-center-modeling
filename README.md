@@ -1,0 +1,357 @@
+# dcsim: synthetic data-center thermal data
+
+S&DS 3650 final project. `dcsim` simulates a small machine room (racks, servers, chips) and
+writes per-chip temperature time series together with the hidden physics that produced them.
+The data exist so that a GNN, an MLP and per-node ridge regression can be compared on
+per-chip temperature prediction while the amount of thermal coupling and chip-to-chip
+heterogeneity is under our control.
+
+- Returning from the build? Read [HANDOFF.md](HANDOFF.md) first.
+- Building models on this data? Read [docs/for_teammates.md](docs/for_teammates.md).
+- Validation experiments and their results: [docs/results.md](docs/results.md).
+
+## Install and regenerate
+
+```bash
+pip install -r requirements.txt
+pip install -e .
+```
+
+Generated data are **not** in git (`data/` and `exports/` are ignored). Regenerate all eight
+presets (about 25 s and 200 MB in total) with:
+
+```bash
+python -m dcsim generate --all
+```
+
+Output is deterministic: the same seed and config give bit-identical arrays, so everyone
+who runs that command gets the same datasets.
+
+```bash
+python -m dcsim generate --preset base                 # one preset -> data/base/
+python -m dcsim generate --preset base --seed 7 --name base_seed7
+python -m dcsim generate --preset base --set heterogeneity=0.05 --set days=3 --name small
+python -m dcsim plots --preset base --out docs         # the sanity plots below
+python -m dcsim list                                   # presets and every default
+streamlit run app.py                                   # interactive explorer + export
+pytest                                                 # 50+ tests, about 45 s
+```
+
+## Loading data
+
+```python
+import dcsim
+
+data, arrays, ds = dcsim.load_dataset(
+    "base",                # preset name, saved folder, dict of parameters, SimConfig or Dataset
+    level="chip",          # "chip" | "server" | "rack"
+    graph="geometric",     # "geometric" | "true" | "random" | "none"
+    train_days=None,       # first N days for training; None = everything before validation
+    horizon=1,             # steps ahead (1 step = 60 s)
+    target="delta_temp",   # "delta_temp" -> T[k+h] - T[k];  "temp" -> T[k+h]
+)
+```
+
+A preset name is loaded from `data/<name>/` if it is there, otherwise it is generated and
+saved there first.
+
+`arrays` (numpy):
+
+| key | shape | meaning |
+|---|---|---|
+| `X` | (T, n_nodes, F) | features of sample k, known at time t_k |
+| `Y` | (T, n_nodes) | target from sensor temperatures |
+| `Y_true` | (T, n_nodes) | the same target from true temperatures (no sensor offset or noise) |
+| `feature_names` | F | default: `temp_obs, util, power, throttle, t_supply, hour_sin, hour_cos, is_weekday, slot_frac, height_frac, is_row_end` |
+| `train_idx`, `val_idx`, `test_idx` | | chronological indices into the first axis of `X` |
+| `edge_index`, `edge_type`, `edge_dist`, `edge_weight` | (2, E), (E,) ... | the chosen graph; row 0 = source, row 1 = target |
+| `pos` | (n_nodes, 3) | x, y, z in metres |
+| `x_mean`, `x_std`, `y_mean`, `y_std` | | train-split statistics (applied if `normalize=True`) |
+| `sample_index`, `time_s`, `hour_of_day`, `day_of_week`, `t_supply`, `temp_now` | (T, ...) | bookkeeping |
+
+`data` is a `torch_geometric.data.Data` holding the same thing node-major, as PyG expects:
+`x` (n_nodes, T, F), `y` (n_nodes, T), `edge_index`, `edge_attr` = [type, distance],
+`edge_weight`, `pos`, `train_idx`, `val_idx`, `test_idx`, `feature_names`. `data.x[:, t]`
+is the node-feature matrix of sample `t`. `ds` is the raw `Dataset` (every saved array,
+the static tables and the config).
+
+Optional keyword arguments: `history` (lagged copies of the dynamic features), `include_static`,
+`include_global`, `include_server_air` (measured inlet/outlet temperature as features),
+`known_future_load` (mean scheduled load over the horizon), `normalize`, `graph_seed`, `true_k`,
+`data_dir`, `cache`.
+
+**Timing convention.** Sample k is the state at the start of minute k: `temp[k]` is the
+temperature then, and `util[k]`, `power[k]`, `throttle[k]` are the values applied from that
+moment (jobs start and stop on the 60 s scheduler tick). So `temp[k+1]` is the response to
+`(temp[k], util[k])`, and a one-step model needs no future information.
+
+**Split.** Chronological: test = the last 2 days, validation = the 2 days before, train = the
+first 10 days (or the first `train_days`). The run starts on a Tuesday, so validation
+(Fri, Sat) and test (Sun, Mon) each contain one working day and one weekend day.
+
+**Graphs.**
+
+- `geometric`: what a floor plan shows. Chips in the same server, plus all chip pairs between
+  physically adjacent servers (above/below, neighbouring rack, across the aisle). Edge weight
+  `exp(-distance / 0.4 m)`.
+- `true`: the 16 strongest incoming entries per node of the true steady-state gain matrix
+  `influence[i, j] = dT_i / dP_j` (directed; weight = gain / largest gain). Empty when both
+  coupling knobs are 0.
+- `random`: same edge count and in-degree as the geometric graph, random sources.
+- `none`: no edges.
+
+Low-level access:
+
+```python
+ds = dcsim.generate(preset="base")              # or dcsim.generate(heterogeneity=0, seed=1, days=3)
+ds.temp_obs, ds.util, ds.chips, ds.jobs         # arrays and tables
+ds.save("data/my_run")                          # runs the checks, then writes the folder
+ds = dcsim.load_saved("data/my_run")
+```
+
+## What a saved dataset contains
+
+```
+data/base/
+  data.npz      compressed arrays (below)
+  chips.csv     static chip table with hidden ground truth
+  servers.csv   static server table (position, hidden airflow)
+  racks.csv     static rack table
+  jobs.csv      job table
+  edges.csv     geometric chip adjacency (source, target, type, distance)
+  config.yaml   full config, seed, git commit, check results, content hash, array glossary
+```
+
+`data.npz` (K = 20160 samples, N = 128 chips, S = 32 servers for the base preset):
+
+| array | shape | |
+|---|---|---|
+| `util` | (K, N) | chip utilization in [0, 1] |
+| `power` | (K, N) | chip power after throttling, W |
+| `temp_true` | (K, N) | true chip temperature, deg C |
+| `temp_obs` | (K, N) | sensor reading, deg C |
+| `throttle` | (K, N) | bool |
+| `t_inlet`, `t_outlet` | (K, S) | server inlet / outlet air, deg C |
+| `t_supply`, `hour_of_day`, `day_of_week`, `time_s` | (K,) | global series (0 = Monday) |
+| `D` | (S, S) | true recirculation matrix actually used (scale applied), K/W |
+| `G_cond` | (N, N) | true chip-chip conduction matrix actually used, W/K |
+| `influence` | (N, N) | true steady-state gain dT_i/dP_j over all coupling paths, K/W |
+| `geo_{chip,server,rack}_edge_{index,type,dist}` | | geometric adjacency at three levels |
+| `train_idx`, `val_idx`, `test_idx` | | chronological split |
+
+`chips.csv`: `chip_id, rack_id, server_id, slot, row, col, level, x, y, z, is_row_end` and the
+hidden `R_k_per_w, C_j_per_k, sensor_offset_c, airflow_m3s`. `jobs.csv`: `job_id, arrival_tick,
+start_tick, end_tick, arrival_time_s, start_time_s, end_time_s, wait_s, duration_s, n_chips,
+intensity, chips` (space-separated chip ids; ticks are relative to dataset start, so jobs that
+began in the burn-in have negative ticks).
+
+## The model
+
+Layout A is 4 racks x 8 servers x 4 chips = 128 chips in one row. Chips in a server sit in a
+line along the airflow; slot 0 is at the cold-aisle inlet and slot 3 at the exhaust. The room
+is simulated for 14 days with a 5 s step and saved every 60 s.
+
+**Workload.** Jobs arrive as a non-homogeneous Poisson process with rate
+
+```
+lambda(t) = load(t) * n_chips / (E[size] * E[duration])
+load(t)   = offpeak_load + (peak_load - offpeak_load) * window(hour) * [weekday]
+```
+
+where `window` is 1 between 9:00 and 17:00 with half-hour logistic ramps. Durations are
+lognormal (median 20 min, sigma 0.8, clipped to 1 min - 12 h, rounded up to whole minutes).
+Each job takes a uniform 1-8 chips at one uniform intensity in [0.3, 1.0]. A chip runs one job
+at a time; jobs wait in a strict FIFO queue when too few chips are free. The scheduler places
+a job on free chips by policy: `random` (uniform), `pack` (fill the fullest servers first) or
+`spread` (one chip at a time from the emptiest servers).
+
+**Power.** `P_i = (P_idle + (P_max - P_idle) * u_i) * (0.7 if throttled else 1)`, with
+`P_idle = 200 W`, `P_max = 400 W`.
+
+**Server air.** With `P_srv` the summed chip power per server:
+
+```
+T_in  = T_supply + recirculation_scale * D @ P_srv
+T_out = T_in + P_srv / (rho * c_p * V)          rho = 1.168, c_p = 1004, V = 0.1 m^3/s
+```
+
+`D` is a server-by-server heat-recirculation matrix:
+
+```
+D[i, j] = k * s_i * a_ij * exp(-dist_ij / 0.6 m)
+a_ij    = 1.5 if receiver i is above source j, 0.5 if below, 1 at equal height    (heat rises)
+s_i     = (1 + 1.5 * (z_i / z_max)^2) * (1.5 if rack i is at a row end else 1)    (rack tops, row ends)
+```
+
+with `k` chosen so the mean row sum is 2.5 K/kW. `D` is asymmetric, decays with distance and
+keeps its diagonal (a server re-ingesting its own exhaust). In the base preset the row sums
+range from 0.7 K/kW (bottom, mid-row) to 4.8 K/kW (top, row end).
+
+**Chip temperature.** One RC node per chip:
+
+```
+C_i dT_i/dt = P_i - (T_i - T_air_i) / R_i + sum_j G_ij (T_j - T_i)
+T_air_i     = T_in + intra_server_coupling * sum_{j upstream of i} q_j / (rho * c_p * V)
+q_j         = (T_j - T_air_j) / R_j
+```
+
+`q_j` is the heat chip j hands to the air, so a downstream chip sees air preheated by
+everything upstream of it; at `intra_server_coupling = 1` the air leaving the last chip is
+exactly `T_out` in steady state. `G_ij = intra_server_coupling * 0.6 W/K` between adjacent
+slots of a server and 0 otherwise. Nominal `R = 0.14 K/W`, `C = 800 J/K` (time constant 112 s).
+
+**Throttle.** A chip throttles (power x 0.7) when it exceeds 90 C and releases below 88 C.
+
+**Supply air.** 18 C mean, a 0.5 C diurnal sinusoid peaking at 15:00, and an
+Ornstein-Uhlenbeck term (std 0.3 C, 2 h correlation time).
+
+**Sensors.** `temp_obs = temp_true + offset_i + noise`, with a fixed per-chip offset and white
+noise of std `sensor_noise`.
+
+**Heterogeneity.** With `h = heterogeneity` and standard normal draws `z` clipped to +-2:
+`R_i = R * exp(h z)`, `C_i = C * exp(h z')`, server airflow `V_s = V * exp(0.5 h z'')`, sensor
+offset `= 10 C * h * z'''`. The draws depend only on the seed, so changing `h` rescales the
+same pattern, and `h = 0` gives identical chips.
+
+**Integration.** Everything except the throttle is linear, so the model is assembled once as
+`dT/dt = A T + B P + c T_supply` and stepped with the exact zero-order-hold discretisation
+(matrix exponential) at 5 s; the throttle state is re-evaluated every 5 s. A test re-integrates
+the equations above with a 0.25 s explicit Euler loop and matches to within 0.05 C. The run
+starts from the steady state of the first tick and discards a 6-hour burn-in.
+
+**Randomness.** Five independent streams derived from the seed: job trace, placement, hardware,
+sensors, supply air. Presets that differ only in physics therefore share the job trace and
+placement exactly.
+
+## Parameters
+
+Exposed (also the sliders in `app.py`):
+
+| parameter | default | meaning |
+|---|---|---|
+| `recirculation_scale` | 1.0 | multiplier on `D` |
+| `intra_server_coupling` | 1.0 | multiplier on air preheat and chip-chip conduction |
+| `heterogeneity` | 0.02 | relative spread (std) of per-chip R and C; also scales airflow spread (x0.5) and sensor offset (x10 C). 0 = identical chips |
+| `scheduler_policy` | random | `random`, `pack` or `spread` |
+| `sensor_noise` | 0.1 | sensor white-noise std, deg C |
+| `layout` | A | `A` 4x8x4 = 128 chips; `B` two rows of 3 racks, 6x8x4 = 192; `C` 6 racks x 10 servers x 2 chips = 120 |
+| `days` | 14 | simulated length |
+| `seed` | 3650 | |
+
+Everything else (`dcsim.SimConfig`, all overridable through `generate(**params)` or `--set`):
+
+| parameter | default | meaning |
+|---|---|---|
+| `dt_s` | 5.0 | thermal integration step, s |
+| `save_every_s` | 60.0 | saved sample period and scheduler tick, s |
+| `start_weekday` | 1 | weekday of day 0 (0 = Monday) |
+| `burn_in_hours` | 6.0 | simulated before t = 0 and discarded |
+| `offpeak_load` | 0.25 | offered load (fraction of chips busy) nights and weekends |
+| `peak_load` | 0.8 | offered load 9am-5pm on weekdays |
+| `peak_start_hour` | 9.0 | |
+| `peak_end_hour` | 17.0 | |
+| `ramp_hours` | 0.5 | width of the logistic ramps |
+| `job_duration_median_min` | 20.0 | lognormal median |
+| `job_duration_sigma` | 0.8 | lognormal shape |
+| `job_duration_max_hours` | 12.0 | clip |
+| `job_min_chips` | 1 | |
+| `job_max_chips` | 8 | |
+| `job_min_intensity` | 0.3 | |
+| `job_max_intensity` | 1.0 | |
+| `p_idle_w` | 200.0 | idle chip power, W |
+| `p_max_w` | 400.0 | full-load chip power, W |
+| `rho_air` | 1.168 | kg/m^3 |
+| `cp_air` | 1004.0 | J/(kg K) |
+| `airflow_m3s` | 0.1 | per-server airflow |
+| `t_supply_mean_c` | 18.0 | |
+| `t_supply_diurnal_amp_c` | 0.5 | |
+| `t_supply_noise_c` | 0.3 | OU std |
+| `t_supply_noise_tau_h` | 2.0 | OU correlation time |
+| `recirc_mean_gain_k_per_w` | 0.0025 | mean row sum of `D` at scale 1 |
+| `recirc_decay_m` | 0.6 | e-folding distance |
+| `recirc_vertical_asym` | 0.5 | upward (1 + a) vs downward (1 - a) |
+| `recirc_top_boost` | 1.5 | extra susceptibility at the rack top |
+| `recirc_row_end_boost` | 0.5 | extra susceptibility at row ends |
+| `r_chip_k_per_w` | 0.14 | chip-to-air resistance |
+| `c_chip_j_per_k` | 800.0 | chip heat capacity |
+| `g_cond_w_per_k` | 0.6 | adjacent-slot conductance at coupling 1 |
+| `throttle_temp_c` | 90.0 | |
+| `throttle_factor` | 0.7 | power multiplier while throttled |
+| `throttle_hysteresis_c` | 2.0 | release at `throttle_temp_c` minus this |
+| `hetero_r_coef` | 1.0 | std(log R) = heterogeneity x this |
+| `hetero_c_coef` | 1.0 | std(log C) = heterogeneity x this |
+| `hetero_airflow_coef` | 0.5 | std(log airflow) = heterogeneity x this |
+| `hetero_offset_c` | 10.0 | std(sensor offset) = heterogeneity x this, deg C |
+| `hetero_clip_sigma` | 2.0 | draws are clipped to +- this many sigma |
+| `val_days` | 2.0 | |
+| `test_days` | 2.0 | |
+
+## Presets
+
+| preset | changes from base | seed |
+|---|---|---|
+| `base` | none | 3650 |
+| `coupling_zero` | `recirculation_scale = 0`, `intra_server_coupling = 0` | 3650 |
+| `coupling_low` | both 0.5 | 3650 |
+| `coupling_high` | both 2.0 | 3650 |
+| `hetero_zero` | `heterogeneity = 0` | 3650 |
+| `hetero_high` | `heterogeneity = 0.10` | 3650 |
+| `layout_b` | `layout = B` | 3651 |
+| `layout_c` | `layout = C` | 3652 |
+
+The six layout-A presets share the seed, hence the same jobs on the same chips and the same
+underlying hardware draws.
+
+## Checks
+
+Run on every dataset before it is saved (`generate` raises unless `strict=False`; `save`
+refuses unless `force=True`) and repeated as tests:
+
+| check | how |
+|---|---|
+| temperatures stay within 15-105 C | min/max of `temp_true` and `temp_obs`; tested on all eight presets |
+| zero coupling means no cross-talk | before saving: every off-diagonal steady-state gain is exactly 0. Test: regenerate with other chips' load replaced by noise and require a bit-identical trajectory for the chip |
+| `heterogeneity = 0` gives identical chips | R, C, airflow ranges are exactly 0 and offsets are 0 |
+| same seed, same output | content hash over all arrays (stored in `config.yaml`); test compares two runs array by array |
+| 14 days in under 30 s | timed on every run (about 1.5 s on a laptop-class CPU) and tested |
+
+Extreme slider combinations (for example both couplings at 3 with heterogeneity 0.15) can
+push a chip past 105 C because a fixed 30 % power cut cannot always hold it; those datasets
+fail the range check and are not saved.
+
+## Sanity plots
+
+Base preset, written by `python -m dcsim plots --preset base --out docs`.
+
+![Daily load curve](docs/daily_load_curve.png)
+
+![Rack heat map](docs/rack_heatmap.png)
+
+Inlet air is warmest at the rack tops and row ends, where recirculated exhaust arrives.
+
+![One chip and its neighbour](docs/chip_vs_neighbor.png)
+
+Chip 35 keeps a constant load; its temperature still follows the load of the chip just
+upstream of it.
+
+## Design choices
+
+Choices made where the brief left room:
+
+- **400 W / 200 W chips** rather than a CPU-class 250 W. With 0.1 m^3/s per server this gives
+  a 14 C air rise across a fully loaded server and makes preheat a visible effect.
+- **Chips in series along the airflow** (slot 0 to slot 3), so "upstream" is unambiguous.
+- **Jobs start and stop on the 60 s tick**, so power is constant over a saved interval and the
+  one-step prediction problem has no unknowable mid-interval events.
+- **One job per chip**, FIFO queue, no pre-emption.
+- **Preheat uses the heat a chip gives the air** (`q_j`), not its electrical power, so heat
+  capacity delays the effect on downstream chips.
+- **Exact discretisation at 5 s** instead of explicit Euler: same cost, no step-size error.
+- **2 C throttle hysteresis** so a chip at the limit does not toggle every 5 s.
+- **Heterogeneity draws are clipped to +-2 sigma** so one extreme chip cannot dominate.
+- **Server airflow, not per-chip airflow**, carries the airflow spread: chips in a server share
+  one air stream. Per-chip differences in cooling are in `R`.
+- **Saved `D` and `G_cond` are the effective matrices** (knobs applied), so they are the truth
+  for that dataset; `influence` combines every path into one chip-by-chip gain matrix.
+- **The run starts on a Tuesday** so that validation and test both mix a weekday and a weekend day.
+- **Base heterogeneity is 2 %** (and `hetero_high` 10 %). See docs/results.md for why.
