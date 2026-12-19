@@ -48,11 +48,13 @@ def experiment_specs(exp: str) -> List[Dict[str, Any]]:
             for s in SEEDS:
                 for m in MODELS:
                     out.append(spec(exp, preset, preset, s, m))
+                out.append(spec(exp, preset, preset, s, "gcn", graph="none"))  # same network, no message passing
     elif exp == "hetero":
         for preset in ("hetero_zero", "base", "hetero_high"):
             for s in SEEDS:
                 for m in MODELS:
                     out.append(spec(exp, preset, preset, s, m))
+                out.append(spec(exp, preset, preset, s, "gcn", graph="none"))
     elif exp == "graph":
         for graph in ("geometric", "true", "random", "none"):
             for s in SEEDS:
@@ -94,6 +96,20 @@ def experiment_specs(exp: str) -> List[Dict[str, Any]]:
             for target in ("layout_b", "layout_c"):
                 for m, graph in (("gcn", "geometric"), ("ridge", "geometric")):
                     out.append(spec(exp, target, target, s, m, graph=graph))
+    elif exp == "coupling_split":  # which of the two coupling knobs carries the effect?
+        for label, ov in (("recirculation only", {"intra_server_coupling": 0.0}),
+                          ("intra-server only", {"recirculation_scale": 0.0})):
+            for s in SEEDS:
+                out.append(spec(exp, label, "base", s, "ridge", overrides=ov))
+                for graph in ("none", "geometric"):
+                    out.append(spec(exp, label, "base", s, "gcn", overrides=ov, graph=graph))
+        for s in SEEDS:
+            out.append(spec(exp, "both (base)", "base", s, "ridge"))
+            for graph in ("none", "geometric"):
+                out.append(spec(exp, "both (base)", "base", s, "gcn", graph=graph))
+    elif exp == "transfer_nostatic":  # is the layout-C failure caused by the position features?
+        for s in SEEDS:
+            out.append(spec(exp, "base", "base", s, "gcn", transfer=["layout_b", "layout_c"], include_static=False))
     elif exp == "history":
         for preset in ("coupling_zero", "base", "coupling_high"):
             for hist in (1, 2, 3):
@@ -106,7 +122,7 @@ def experiment_specs(exp: str) -> List[Dict[str, Any]]:
 
 
 EXPERIMENTS = ("coupling", "hetero", "graph", "scheduler", "scheduler_het0", "hybrid", "train_size",
-               "granularity", "transfer", "history")
+               "granularity", "transfer", "transfer_nostatic", "coupling_split", "history")
 
 
 # --------------------------------------------------------------------------- #

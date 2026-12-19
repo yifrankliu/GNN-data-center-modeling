@@ -1,0 +1,22 @@
+36 distinct runs in 12 dataset groups; 0 results already stored
+/usr/local/lib/python3.13/site-packages/torch/jit/_script.py:1491: FutureWarning: `torch.jit.script` is deprecated. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+/usr/local/lib/python3.13/site-packages/torch/jit/_script.py:1491: FutureWarning: `torch.jit.script` is deprecated. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+/usr/local/lib/python3.13/site-packages/torch/jit/_script.py:1491: FutureWarning: `torch.jit.script` is deprecated. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+/usr/local/lib/python3.13/site-packages/torch/jit/_script.py:1491: FutureWarning: `torch.jit.script` is deprecated. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+[1/12] coupling_low seed 0 geometric/chip: ridge 0.322, mlp 0.205, gcn 0.217  (67 s)
+[2/12] coupling_zero seed 1 geometric/chip: ridge 0.116, mlp 0.228, gcn 0.175  (68 s)
+[3/12] coupling_zero seed 0 geometric/chip: ridge 0.116, mlp 0.228, gcn 0.187  (69 s)
+[4/12] coupling_zero seed 2 geometric/chip: ridge 0.116, mlp 0.224, gcn 0.179  (77 s)
+[5/12] base seed 0 geometric/chip: ridge 0.546, mlp 0.179, gcn 0.268  (129 s)
+[6/12] coupling_low seed 2 geometric/chip: ridge 0.324, mlp 0.213, gcn 0.212  (140 s)
+[7/12] coupling_low seed 1 geometric/chip: ridge 0.319, mlp 0.202, gcn 0.202  (141 s)
+[8/12] base seed 1 geometric/chip: ridge 0.541, mlp 0.175, gcn 0.257  (143 s)
+[9/12] coupling_high seed 2 geometric/chip: ridge 0.839, mlp 0.328, gcn 0.379  (194 s)
+[10/12] base seed 2 geometric/chip: ridge 0.552, mlp 0.182, gcn 0.263  (194 s)
+[11/12] coupling_high seed 1 geometric/chip: ridge 0.812, mlp 0.264, gcn 0.359  (197 s)
+[12/12] coupling_high seed 0 geometric/chip: ridge 0.823, mlp 0.300, gcn 0.391  (198 s)
+36 new runs in 198 s -> /home/user/S-DS3650_Final_Project/experiments/results/runs.jsonl
