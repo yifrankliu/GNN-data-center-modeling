@@ -143,19 +143,28 @@ def gap_cell(a="ridge", b="gcn", col="model"):
     return f
 
 
-def gap_panel(ax, df, x_col, x_order, x_labels, a="ridge", b="gcn", color="#00b894"):
-    means, sds = [], []
-    for i, x in enumerate(x_order):
-        g = paired_gap(df[df[x_col] == x], a, b)
-        means.append(g.mean() if g.size else np.nan)
-        sds.append(g.std(ddof=1) if g.size > 1 else 0.0)
-        ax.scatter(np.full(g.size, i + 0.12), g, s=9, color=color, alpha=0.45, zorder=2, linewidths=0)
+def gap_panel(ax, df, x_col, x_order, x_labels, pairs, col="series"):
+    """Per-seed RMSE differences a - b for each (a, b, label, colour, marker) in ``pairs``."""
     ax.axhline(0, color="#8a8a8a", linewidth=1)
-    ax.errorbar(range(len(x_order)), means, yerr=sds, color=color, marker="D", markersize=6, linewidth=2, capsize=3,
-                elinewidth=1.2, markeredgecolor="white", markeredgewidth=1, zorder=3)
+    for k, (a, b, label, color, marker) in enumerate(pairs):
+        off = (k - (len(pairs) - 1) / 2) * 0.1
+        means, sds = [], []
+        for i, x in enumerate(x_order):
+            g = paired_gap(df[df[x_col] == x], a, b, col)
+            means.append(g.mean() if g.size else np.nan)
+            sds.append(g.std(ddof=1) if g.size > 1 else 0.0)
+            ax.scatter(np.full(g.size, i + off + 0.04), g, s=9, color=color, alpha=0.45, zorder=2, linewidths=0)
+        ax.errorbar(np.arange(len(x_order)) + off, means, yerr=sds, color=color, marker=marker, markersize=6,
+                    linewidth=2, capsize=3, elinewidth=1.2, markeredgecolor="white", markeredgewidth=1, zorder=3,
+                    label=label)
     ax.set_xticks(range(len(x_order)))
     ax.set_xticklabels(x_labels)
     _style(ax)
+
+
+GAP_PAIRS = [("ridge", "gcn_geometric", "Ridge minus GCN (total GCN advantage)", "#257de0", "o"),
+             ("gcn_none", "gcn_geometric", "GCN without edges minus GCN (message passing alone)", "#6a4ce2", "v")]
+SWEEP_SERIES = ["ridge", "mlp", "gcn_none", "gcn_geometric"]
 
 
 def _save(fig, name: str) -> str:
@@ -170,50 +179,51 @@ def _legend(ax, **kw):
     ax.legend(frameon=False, fontsize=9, labelcolor=INK, **kw)
 
 
+def _series_with_graph(df: pd.DataFrame) -> pd.DataFrame:
+    s = np.where(df["model"] == "gcn", "gcn_" + df["graph"], df["model"])
+    return df.assign(series=s)
+
+
 RMSE_LABEL = "Test RMSE of next-step temperature change, deg C"
 
 # --------------------------------------------------------------------------- #
 # one function per experiment: returns {table_name: markdown}
 # --------------------------------------------------------------------------- #
 
-def rep_coupling(rows) -> Dict[str, str]:
-    df = frame("coupling", rows)
-    order = ["coupling_zero", "coupling_low", "base", "coupling_high"]
-    labels = ["zero (0)", "low (0.5)", "base (1)", "high (2)"]
-    fig, (a1, a2) = plt.subplots(1, 2, figsize=(11, 4.3), constrained_layout=True)
-    lines(a1, df, "label", order, "model", ["ridge", "mlp", "gcn"], x_labels=labels)
+def _sweep(exp, rows, order, labels, xlabel, title_left) -> Dict[str, str]:
+    df = _series_with_graph(frame(exp, rows))
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(12, 4.5), constrained_layout=True)
+    lines(a1, df, "label", order, "series", SWEEP_SERIES, x_labels=labels)
     a1.set_ylim(0, None)
-    a1.set_xlabel("Coupling preset (recirculation_scale = intra_server_coupling)")
+    a1.set_xlabel(xlabel)
     a1.set_ylabel(RMSE_LABEL)
-    _title(a1, "Error by model as coupling rises")
-    _legend(a1, loc="upper left")
-    gap_panel(a2, df, "label", order, labels)
-    a2.set_xlabel("Coupling preset")
-    a2.set_ylabel("Ridge RMSE minus GCN RMSE, deg C")
-    _title(a2, "GCN advantage over per-node ridge (above 0: GCN better)")
-    _save(fig, "exp_coupling")
-    return {"coupling": table(df, "label", order, "model", ["ridge", "mlp", "gcn"], row_labels=dict(zip(order, labels)),
-                              extra=("ridge − GCN", gap_cell()))}
+    _title(a1, title_left)
+    _legend(a1, loc="upper center", ncol=2, bbox_to_anchor=(0.5, -0.16))   # below: lines fill the panel
+    gap_panel(a2, df, "label", order, labels, GAP_PAIRS)
+    a2.set_xlabel(xlabel)
+    a2.set_ylabel("RMSE difference, deg C (above 0: GCN better)")
+    _title(a2, "GCN advantage, split into total and message passing")
+    _legend(a2, loc="upper center", ncol=1, bbox_to_anchor=(0.5, -0.16))
+    _save(fig, f"exp_{exp}")
+    md = table(df, "label", order, "series", SWEEP_SERIES, row_labels=dict(zip(order, labels)))
+    gaps = ["| condition | ridge − GCN | GCN no edges − GCN |", "|---|---|---|"]
+    for o, lab in zip(order, labels):
+        sub = df[df["label"] == o]
+        gaps.append(f"| {lab} | {gap_cell('ridge', 'gcn_geometric', 'series')(sub)} | "
+                    f"{gap_cell('gcn_none', 'gcn_geometric', 'series')(sub)} |")
+    return {exp: md, f"{exp}_gap": "\n".join(gaps)}
+
+
+def rep_coupling(rows) -> Dict[str, str]:
+    return _sweep("coupling", rows, ["coupling_zero", "coupling_low", "base", "coupling_high"],
+                  ["zero (0)", "low (0.5)", "base (1)", "high (2)"],
+                  "Coupling preset (recirculation_scale = intra_server_coupling)", "Error by model as coupling rises")
 
 
 def rep_hetero(rows) -> Dict[str, str]:
-    df = frame("hetero", rows)
-    order = ["hetero_zero", "base", "hetero_high"]
-    labels = ["zero (0)", "base (0.02)", "high (0.10)"]
-    fig, (a1, a2) = plt.subplots(1, 2, figsize=(11, 4.3), constrained_layout=True)
-    lines(a1, df, "label", order, "model", ["ridge", "mlp", "gcn"], x_labels=labels)
-    a1.set_ylim(0, None)
-    a1.set_xlabel("Heterogeneity preset (relative spread of R and C)")
-    a1.set_ylabel(RMSE_LABEL)
-    _title(a1, "Error by model as chips become less alike")
-    _legend(a1, loc="upper left")
-    gap_panel(a2, df, "label", order, labels)
-    a2.set_xlabel("Heterogeneity preset")
-    a2.set_ylabel("Ridge RMSE minus GCN RMSE, deg C")
-    _title(a2, "GCN advantage over per-node ridge (below 0: ridge better)")
-    _save(fig, "exp_hetero")
-    return {"hetero": table(df, "label", order, "model", ["ridge", "mlp", "gcn"], row_labels=dict(zip(order, labels)),
-                            extra=("ridge − GCN", gap_cell()))}
+    return _sweep("hetero", rows, ["hetero_zero", "base", "hetero_high"],
+                  ["zero (0)", "base (0.02)", "high (0.10)"],
+                  "Heterogeneity preset (relative spread of R and C)", "Error by model as chips become less alike")
 
 
 def rep_graph(rows) -> Dict[str, str]:
@@ -221,6 +231,7 @@ def rep_graph(rows) -> Dict[str, str]:
     order = ["true", "geometric", "random", "none"]
     labels = ["True coupling graph", "Geometric graph", "Random graph", "No message passing"]
     fig, ax = plt.subplots(figsize=(7.5, 3.6), constrained_layout=True)
+    right = 0.0
     for i, g in enumerate(order):
         v = df[df["graph"] == g]["rmse"].to_numpy()
         if v.size == 0:
@@ -229,10 +240,11 @@ def rep_graph(rows) -> Dict[str, str]:
                     markersize=8, capsize=3, markeredgecolor="white", markeredgewidth=1, zorder=3)
         ax.scatter(v, np.full(v.size, i + 0.18), s=10, color=COLORS["gcn"], alpha=0.5, linewidths=0)
         ax.text(v.max() + 0.012, i, f"{v.mean():.3f}", va="center", fontsize=9, color=INK)
+        right = max(right, v.max())
     ax.set_yticks(range(len(order)))
     ax.set_yticklabels(labels)
     ax.invert_yaxis()
-    ax.set_xlim(0, None)
+    ax.set_xlim(0, right * 1.18)
     ax.set_xlabel(RMSE_LABEL)
     _style(ax, grid="x")
     _title(ax, "Same GCN, four graphs (base preset)")
@@ -240,11 +252,6 @@ def rep_graph(rows) -> Dict[str, str]:
     df = df.assign(model="gcn")
     return {"graph": table(df, "graph", order, "model", ["gcn"], row_labels=dict(zip(order, labels)),
                            col_labels={"gcn": "GCN test RMSE"})}
-
-
-def _series_with_graph(df: pd.DataFrame) -> pd.DataFrame:
-    s = np.where(df["model"] == "gcn", "gcn_" + df["graph"], df["model"])
-    return df.assign(series=s)
 
 
 def rep_scheduler(rows) -> Dict[str, str]:
@@ -333,10 +340,15 @@ def rep_transfer(rows) -> Dict[str, str]:
             for _, r in on[mask].iterrows():
                 recs.append(dict(target=target, setting=name, seed=r["seed"], rmse=r["rmse"],
                                  rmse_persistence=r["rmse_persistence"]))
+    ns = frame("transfer_nostatic", rows)
+    if not ns.empty:
+        for _, r in ns[ns["test_on"] != "base"].iterrows():
+            recs.append(dict(target=r["test_on"], setting="GCN trained on base without position features, zero-shot",
+                             seed=r["seed"], rmse=r["rmse"], rmse_persistence=r["rmse_persistence"]))
     src = df[(df["test_on"] == "base") & (df["series"] == "gcn_geometric")]
     t = pd.DataFrame(recs)
     settings = list(dict.fromkeys(t["setting"]))
-    colors = ["#00b894", "#6a4ce2", "#257de0", "#f47230"]
+    colors = ["#00b894", "#6a4ce2", "#257de0", "#f47230", "#f2a600"]
     fig, ax = plt.subplots(figsize=(9, 4.2), constrained_layout=True)
     width = 0.8 / len(settings)
     for j, (s, c) in enumerate(zip(settings, colors)):
@@ -361,6 +373,10 @@ def rep_transfer(rows) -> Dict[str, str]:
     md = table(t, "setting", settings, "target", ["layout_b", "layout_c"],
                col_labels={"layout_b": "test on layout B", "layout_c": "test on layout C"})
     md = md.replace("| condition |", "| setting |")
+    if not ns.empty:
+        own = ns[ns["test_on"] == "base"]["rmse"]
+        md += (f"\n\nThe GCN without position features scores {own.mean():.3f} ± {own.std(ddof=1):.3f} on its own "
+               f"layout (base).")
     if not src.empty:
         md += (f"\n\nFor reference, the same GCN on its own layout (base test split): "
                f"{src['rmse'].mean():.3f} ± {src['rmse'].std(ddof=1):.3f}. Persistence RMSE: layout B "
@@ -379,11 +395,11 @@ def rep_history(rows) -> Dict[str, str]:
     for ax, p in zip(axes, presets):
         sub = df[df["preset_name"] == p]
         lines(ax, sub, "history", [1, 2, 3], "model", ["ridge", "mlp", "gcn"], x_labels=["1", "2", "3"])
-        ax.set_ylim(0, None)
         ax.set_xlabel("Samples of history given to each node")
         _title(ax, p)
+    axes[0].set_ylim(0, df["rmse"].max() * 1.06)   # shared axis: set once, after all panels are drawn
     axes[0].set_ylabel(RMSE_LABEL)
-    _legend(axes[0], loc="upper right")
+    _legend(axes[1], loc="upper right")
     _save(fig, "exp_history")
     order = [f"{p}/h{h}" for p in presets for h in (1, 2, 3)]
     return {"history": table(df, "label", order, "model", ["ridge", "mlp", "gcn"],
@@ -391,7 +407,25 @@ def rep_history(rows) -> Dict[str, str]:
                              extra=("ridge − GCN", gap_cell()))}
 
 
-REPORTS = dict(coupling=rep_coupling, hetero=rep_hetero, graph=rep_graph, scheduler=rep_scheduler,
+def rep_coupling_split(rows) -> Dict[str, str]:
+    df = frame("coupling_split", rows)
+    if df.empty:
+        return {}
+    df = _series_with_graph(df)
+    order = ["recirculation only", "intra-server only", "both (base)"]
+    series = ["ridge", "gcn_none", "gcn_geometric"]
+    fig, ax = plt.subplots(figsize=(8, 4.2), constrained_layout=True)
+    dots(ax, df, "label", order, "series", series)
+    ax.set_ylim(0, None)
+    ax.set_ylabel(RMSE_LABEL)
+    _title(ax, "Each coupling path on its own (scale 1, the other set to 0)")
+    _legend(ax, loc="upper left")
+    _save(fig, "exp_coupling_split")
+    return {"coupling_split": table(df, "label", order, "series", series,
+                                    extra=("GCN no edges − GCN", gap_cell("gcn_none", "gcn_geometric", "series")))}
+
+
+REPORTS = dict(coupling_split=rep_coupling_split, coupling=rep_coupling, hetero=rep_hetero, graph=rep_graph, scheduler=rep_scheduler,
                hybrid=rep_hybrid, train_size=rep_train_size, granularity=rep_granularity, transfer=rep_transfer,
                history=rep_history)
 
@@ -403,9 +437,9 @@ def update_markdown(tables: Dict[str, str], path: Path = RESULTS_MD) -> List[str
     text = path.read_text()
     missing = []
     for name, md in tables.items():
-        pattern = re.compile(rf"(<!-- table:{re.escape(name)} -->\n).*?(\n<!-- /table:{re.escape(name)} -->)", re.S)
+        pattern = re.compile(rf"(<!-- table:{re.escape(name)} -->\n).*?(<!-- /table:{re.escape(name)} -->)", re.S)
         if pattern.search(text):
-            text = pattern.sub(lambda m: m.group(1) + md + m.group(2), text)
+            text = pattern.sub(lambda m: m.group(1) + md + "\n" + m.group(2), text)
         else:
             missing.append(name)
     path.write_text(text)
