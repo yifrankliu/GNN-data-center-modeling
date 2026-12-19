@@ -1,0 +1,12 @@
+# generated datasets (regenerate with: python -m dcsim generate --all)
+data/
+exports/
+experiments/cache/
+*.npz
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+*.egg-info/
+.venv/
+.streamlit/secrets.toml
