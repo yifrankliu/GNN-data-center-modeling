@@ -55,7 +55,8 @@ how the real experiments are designed:
 1. **"GCN beats ridge" is mostly not about the graph.** A GCN with no edges already beats
    per-node ridge whenever coupling is on, because it is nonlinear. See Diagnostics.
 2. **The flattened MLP is the best model on this problem at 10 training days**, ahead of the
-   GCN in every coupled condition. With 128 chips the full state fits in one input vector, and
+   GCN at base and high coupling and at every heterogeneity level, and tied with it at low
+   coupling (0.207 vs 0.210). With 128 chips the full state fits in one input vector, and
    a week of data is enough to fit it.
 3. **Giving each chip two samples of its own history removes most of every gap.** A chip can
    infer its neighbours' effect from its own recent trajectory.
