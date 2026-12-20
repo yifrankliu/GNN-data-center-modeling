@@ -23,8 +23,13 @@ models/                the models and their training
   baselines.py         per-chip ridge, flat MLP, MLP with hand-built hierarchy features
   train.py             one training loop, scoring, run_model()
 experiments/
+  run.py               trains every model for the three experiments, seed by seed -> results/runs.csv
+  figures.py           turns results/runs.csv into the figures and LaTeX tables of the report
+  results/             runs.csv, settings.json, fig_*.pdf, tab_*.tex, summary.md (written by the two scripts)
   hierarchy_figure.py  draws hierarchy.png
   hierarchy.png        figure: the coupling is nested by the cooling hierarchy
+data/                  the three frozen datasets (base, layout_b, layout_c)
+tests/                 tests of the physics, the checks, the loader, the models and the experiment scripts
 report/                LaTeX template for the write-up
 archive/               everything that is not needed for the project (see archive/README.md)
 ```
@@ -69,6 +74,25 @@ if the data do not match. To check your copy:
 ```bash
 python -c "import dcsim; [dcsim.load_dataset(n) for n in ('base','layout_b','layout_c')]; print('ok')"
 ```
+
+## The experiments
+
+```bash
+python experiments/run.py            # all three experiments, 3 seeds; safe to stop and restart
+python experiments/run.py --list     # the plan and what is already done
+python experiments/figures.py        # figures, tables and summary.md from what has finished
+```
+
+| Experiment | What is trained | Question |
+|---|---|---|
+| `graph` | every model on the default hall, 10 training days: the baselines, the same 4-layer GCN on no / random / floor-plan / plumbing / true-influence graphs, 2 and 6 layers, one edge type, the two sweep models | does the plumbing graph help, and is it the graph or the architecture? |
+| `size` | ridge, flat MLP, hand-built MLP and the GCN on 1, 3 and 7 training days | does the graph model need less data? |
+| `transfer` | models trained on the default hall scored on halls B and C, next to the same models trained there | does a trained model move to another hall? |
+
+Every neural model gets the same budget (Adam, batch 128, 60 epochs of 14 400 samples, cosine
+learning-rate decay, best validation epoch). Seeds are the outer loop, so the first pass gives a
+complete set of results and later seeds add error bars. Each finished run is appended to
+`experiments/results/runs.csv`; a run that is already there is skipped.
 
 ## The model
 

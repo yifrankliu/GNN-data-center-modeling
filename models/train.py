@@ -26,6 +26,9 @@ class TrainConfig:
     max_epochs: int = 30
     patience: int = 5           # stop after this many epochs without a better validation loss
     seed: int = 0
+    schedule: str = "constant"  # "cosine": learning rate decays to 1 % of lr over max_epochs
+    epoch_samples: Optional[int] = None   # training samples per epoch (default: the whole training split);
+                                          # fix it to give every training-set size the same number of updates
 
 
 def build_model(name: str, prep: Prepared, cfg: Optional[TrainConfig] = None, *, graph: str = "hierarchy",
@@ -54,17 +57,27 @@ def fit(model: nn.Module, prep: Prepared, cfg: Optional[TrainConfig] = None) -> 
     cfg = cfg or TrainConfig()
     gen = torch.Generator().manual_seed(cfg.seed)
     opt = torch.optim.Adam(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
+    if cfg.schedule not in ("constant", "cosine"):
+        raise ValueError("schedule must be 'constant' or 'cosine'")
+    sched = (torch.optim.lr_scheduler.CosineAnnealingLR(opt, cfg.max_epochs, eta_min=0.01 * cfg.lr)
+             if cfg.schedule == "cosine" else None)
     Xtr, Ytr = prep.X[prep.train], prep.Y[prep.train]
+    per_epoch = cfg.epoch_samples or Xtr.shape[0]
+    pool = torch.empty(0, dtype=torch.long)
     best, best_state, bad, epochs = float("inf"), None, 0, 0
     for epoch in range(cfg.max_epochs):
         model.train()
-        perm = torch.randperm(Xtr.shape[0], generator=gen)
+        while pool.numel() < per_epoch:                 # reshuffle whenever the training split is used up
+            pool = torch.cat([pool, torch.randperm(Xtr.shape[0], generator=gen)])
+        perm, pool = pool[:per_epoch], pool[per_epoch:]
         for i in range(0, perm.numel(), cfg.batch_size):
             idx = perm[i:i + cfg.batch_size]
             opt.zero_grad()
             loss = torch.mean((model(Xtr[idx]) - Ytr[idx]) ** 2)
             loss.backward()
             opt.step()
+        if sched is not None:
+            sched.step()
         val = float(torch.mean((_forward(model, prep.X[prep.val]) - prep.Y[prep.val]) ** 2))
         epochs = epoch + 1
         if val < best - 1e-6:
@@ -106,19 +119,21 @@ def run_model(name: str, prep: Prepared, cfg: Optional[TrainConfig] = None, retu
     model = None
     if name == "persistence":
         pred = np.zeros_like(prep.Y_raw[prep.test], dtype=np.float64)
-        info.update(n_params=0, epochs=0)
+        info.update(n_params=0, epochs=0, val_rmse=score(np.zeros_like(prep.Y_raw[prep.val]), prep, "val")["rmse"])
     elif name == "ridge":
         n, cols = prep.n_chips, prep.cols("chip").numpy()
         X = prep.X[:, :n][:, :, cols].numpy()
         Y = prep.Y.numpy()
         model = NodeRidge().fit(X[prep.train], Y[prep.train], X[prep.val], Y[prep.val])
         pred = model.predict(X[prep.test]) * prep.y_std + prep.y_mean
-        info.update(n_params=model.n_params, epochs=0)
+        val_pred = model.predict(X[prep.val]) * prep.y_std + prep.y_mean
+        info.update(n_params=model.n_params, epochs=0, val_rmse=score(val_pred, prep, "val")["rmse"])
     else:
         model = build_model(name, prep, cfg, **options)
         info.update(fit(model, prep, cfg))
         pred = predict(model, prep)
-        info.update(n_params=int(sum(p.numel() for p in model.parameters())))
+        info.update(n_params=int(sum(p.numel() for p in model.parameters())),
+                    val_rmse=score(predict(model, prep, "val"), prep, "val")["rmse"])
     info.update(score(pred, prep), seconds=round(time.perf_counter() - t0, 1))
     if return_model:
         info["fitted"] = model

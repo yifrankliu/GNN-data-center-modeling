@@ -79,7 +79,7 @@ class Prepared:
     stats: Dict[str, np.ndarray]    # feature mean / std used for standardisation (reuse for another layout)
     n_chips: int
     ds: "dcsim.Dataset"
-    arrays: Dict                    # the loader's raw output, for anything else
+    arrays: Dict                    # the loader's other output (graph, sample index, ...), without X and Y
     horizon: int
     _graphs: Dict[str, Graph] = field(default_factory=dict)
 
@@ -110,7 +110,7 @@ class Prepared:
                 a = self.arrays
                 ei, et, w = a["edge_index"], a["edge_type"], a["edge_weight"]
                 edges = [_edge_set(ei[:, et == r], w[et == r]) for r in range(4)]
-                g = Graph(name, n, int(a["X"].shape[1]), self.cols("all"), edges,
+                g = Graph(name, n, int(self.X.shape[1]), self.cols("all"), edges,
                           torch.as_tensor(a["node_level"], dtype=torch.long))
             else:
                 raw = build_graph(self.ds, "chip", name, graph_seed=seed)
@@ -160,10 +160,11 @@ def prepare(dataset="base", *, horizon: int = HORIZON, train_days: Optional[floa
     """
     ld = dcsim.load_dataset(dataset, level="chip", graph="hierarchy", horizon=horizon, target="delta_temp",
                             train_days=train_days, history=history, known_future_load=horizon > 1, **loader_kw)
-    a = ld.arrays
+    a = dict(ld.arrays)
     names = list(a["feature_names"])
     n = int(a["node_mask"].sum())
-    X = np.array(a["X"], dtype=np.float32)
+    X = np.array(a.pop("X"), dtype=np.float32)     # the only copy kept is the standardised one
+    ld.arrays.pop("X")
     if horizon > 1:
         # the load each chip is scheduled to run during the last minute before the target
         # (the loader's util_future_mean is the average over the whole window)
@@ -186,10 +187,12 @@ def prepare(dataset="base", *, horizon: int = HORIZON, train_days: Optional[floa
         mean[level], std[level] = 0.0, 1.0
         stats = dict(mean=mean.astype(np.float32), std=std.astype(np.float32),
                      y_mean=np.float32(a["y_mean"]), y_std=np.float32(a["y_std"]))
-    scaled = (X - stats["mean"]) / stats["std"]
+    X -= stats["mean"]
+    X /= stats["std"]
+    scaled = X
     if loop_features == "zero":
         scaled[:, n:, ~keep] = 0.0     # "no information" stays exactly zero after scaling
-    Y_raw = a["Y"][:, :n].astype(np.float32)
+    Y_raw = a.pop("Y")[:, :n].astype(np.float32)
     y_mean, y_std = float(stats["y_mean"]), float(stats["y_std"])
     return Prepared(X=torch.from_numpy(scaled), Y=torch.from_numpy((Y_raw - y_mean) / y_std), Y_raw=Y_raw,
                     feature_names=names, train=a["train_idx"], val=a["val_idx"], test=a["test_idx"],

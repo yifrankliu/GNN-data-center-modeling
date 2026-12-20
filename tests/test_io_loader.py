@@ -178,9 +178,9 @@ def test_frozen_datasets(base, tmp_path, monkeypatch):
     from dcsim import loader
     frozen = json.loads(loader.FROZEN_FILE.read_text())
     assert set(frozen) == {"base", "layout_b", "layout_c"}
-    assert base.content_hash() == frozen["base"]
+    assert loader.fingerprint(base) == frozen["base"]
     for name in ("layout_b", "layout_c"):
-        assert dcsim.generate(preset=name).content_hash() == frozen[name], name
+        assert loader.fingerprint(dcsim.generate(preset=name)) == frozen[name], name
     fake = tmp_path / "frozen.json"
     fake.write_text(json.dumps({"base": "0" * 64}))
     monkeypatch.setattr(loader, "FROZEN_FILE", fake)

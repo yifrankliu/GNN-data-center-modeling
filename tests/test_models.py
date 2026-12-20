@@ -130,3 +130,14 @@ def test_each_model_trains_and_beats_persistence(prep, name):
     assert r["rmse"] < r["rmse_persistence"], r
     assert run_model("persistence", prep)["rmse"] == pytest.approx(r["rmse_persistence"])
     assert score(np.zeros_like(prep.Y_raw[prep.test]), prep)["rmse"] == pytest.approx(r["rmse_persistence"])
+
+
+def test_fixed_epoch_size_and_cosine_schedule(prep):
+    torch.set_num_threads(1)
+    plain = run_model("agg_mlp", prep, TrainConfig(max_epochs=2, patience=2))
+    again = run_model("agg_mlp", prep, TrainConfig(max_epochs=2, patience=2, epoch_samples=len(prep.train)))
+    assert plain["rmse"] == pytest.approx(again["rmse"])          # default epoch = the whole training split
+    r = run_model("agg_mlp", prep, TrainConfig(max_epochs=3, patience=3, schedule="cosine", epoch_samples=5000))
+    assert r["epochs"] == 3 and np.isfinite(r["rmse"]) and np.isfinite(r["val_rmse"])
+    with pytest.raises(ValueError):
+        run_model("agg_mlp", prep, TrainConfig(schedule="linear"))

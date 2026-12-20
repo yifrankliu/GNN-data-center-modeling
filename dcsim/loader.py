@@ -6,6 +6,7 @@ the sensor temperature ``horizon`` steps later.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import warnings
@@ -46,13 +47,31 @@ def default_data_dir() -> Path:
 FROZEN_FILE = Path(__file__).with_name("frozen_datasets.json")   # preset name -> content hash
 
 
+def fingerprint(ds: Dataset) -> str:
+    """SHA-256 over every array at single precision.
+
+    ``Dataset.content_hash`` is exact, and the saved ground-truth influence
+    matrices (float64, from a matrix inverse) differ in the last bit between
+    machines; the time series, graphs and split do not.  Rounding float64 to
+    float32 first makes the fingerprint the same on every machine.
+    """
+    h = hashlib.sha256()
+    for key in sorted(ds.arrays):
+        a = np.ascontiguousarray(ds.arrays[key])
+        if a.dtype == np.float64:
+            a = a.astype(np.float32)
+        h.update(key.encode() + str(a.dtype).encode() + str(a.shape).encode())
+        h.update(a.tobytes())
+    return h.hexdigest()
+
+
 def check_frozen(name: str, ds: Dataset) -> None:
     """Stop if a frozen preset's data differ from the fingerprint recorded in FROZEN_FILE."""
     frozen = json.loads(FROZEN_FILE.read_text()) if FROZEN_FILE.exists() else {}
-    if name in frozen and ds.content_hash() != frozen[name]:
+    if name in frozen and fingerprint(ds) != frozen[name]:
         raise RuntimeError(
             f"dataset {name!r} does not match its frozen fingerprint "
-            f"(expected {frozen[name][:12]}, got {ds.content_hash()[:12]}). "
+            f"(expected {frozen[name][:12]}, got {fingerprint(ds)[:12]}). "
             f"The generator code or settings changed, or this machine computes it differently. "
             f"Use a shared copy of the data folder, or update {FROZEN_FILE.name} if the change is intended.")
 

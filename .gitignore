@@ -2,6 +2,7 @@
 data/*
 exports/
 experiments/cache/
+experiments/results_quick/
 *.npz
 __pycache__/
 *.pyc

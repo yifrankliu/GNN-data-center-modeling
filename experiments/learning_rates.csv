@@ -1,0 +1,11 @@
+# Learning-rate candidates: default hall, 10 training days, seed 0, the budget in run.py.
+# The rate with the lowest validation RMSE is used; updown shares typed_gcn's rate.
+model,learning_rate,val_rmse,test_rmse
+agg_mlp,0.002,0.4082,0.3977
+agg_mlp,0.005,0.3884,0.3773
+agg_mlp,0.01,0.3837,0.3727
+flat_mlp,0.0003,1.4904,1.3697
+flat_mlp,0.001,1.2385,1.1384
+flat_mlp,0.003,1.2373,1.1489
+typed_gcn,0.002,0.356,0.3506
+typed_gcn,0.005,0.313,0.3081
