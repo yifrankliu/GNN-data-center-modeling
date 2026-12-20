@@ -15,10 +15,10 @@ five minutes. Deeper detail: [README.md](README.md) (model, every parameter),
    sweep result. Three defaults were changed before the sweeps; they are listed below.
 4. Three results are not what the project plan probably assumes (next section). They affect
    how the team's real experiments should be designed.
-5. **Nothing is pushed and nothing was sent.** You said not to push, so the commits exist only
-   on branch `claude/dreamy-meitner-wot64u` inside the cloud session. That container is
-   temporary, so a git bundle of the branch was also delivered in the session chat. Push when
-   you are ready, or tell the session to.
+5. **The branch is on your fork only, and nothing was sent.** On 20 December you asked for a
+   push, so `claude/dreamy-meitner-wot64u` is on `mmaneet/S-DS3650_Final_Project`. The cloud
+   session could not reach the parent repo, so getting it there is a pull request from the
+   fork, opened by you. `main` is untouched everywhere and no pull request exists yet.
 
 ## Headline numbers
 
