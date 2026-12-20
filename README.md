@@ -16,11 +16,15 @@ dcsim/                 the data generator (a Python package)
   dataset.py           the Dataset object and its save / load folder format
   checks.py            sanity checks run on every generated dataset
   loader.py            load_dataset(): turns a Dataset into features, targets and a graph
+models/                the models and their training
+  data.py              prepare(): the loader's output as tensors every model shares
+  layers.py            typed message passing (one weight matrix per edge type)
+  gnn.py               TypedGCN and UpDownGNN, the two graph models
+  baselines.py         per-chip ridge, flat MLP, MLP with hand-built hierarchy features
+  train.py             one training loop, scoring, run_model()
 experiments/
-  models.py            baseline models: per-chip ridge, flat MLP, GCN
-  run.py               runs named experiments over presets, models and seeds
   hierarchy_figure.py  makes docs/hierarchy.png
-tests/                 tests of the physics, the checks, the loader and the baselines
+tests/                 tests of the physics, the checks, the loader and the models
 docs/hierarchy.png     figure: the coupling is nested by the cooling hierarchy
 report/                LaTeX template for the write-up
 archive/               everything that is not needed for the project (see archive/README.md)
@@ -39,19 +43,23 @@ archive/               everything that is not needed for the project (see archiv
    and a chronological train / validation / test split, checked for sanity.
 5. **Loader** (`loader.py`). Builds the supervised problem: features of minute k, target =
    temperature change `horizon` minutes later, and the chosen graph.
-6. **Models and experiments** (`experiments/`). Train baselines on the loader's output and
-   report test error.
+6. **Models** (`models/`). `prepare()` fixes the task for every model; `run_model()` trains
+   one on the training days, picks the best epoch on the validation days and reports test
+   error in deg C.
 
 ```python
 import dcsim
 ds = dcsim.generate(preset="base")                       # steps 1-4, about 2 s
 data, arrays, ds = dcsim.load_dataset("base", graph="hierarchy")   # step 5 (caches under data/)
+
+from models import prepare, run_model
+prep = prepare("base")                                   # steps 1-5 for the fixed task
+print(run_model("typed_gcn", prep)["rmse"])              # step 6
 ```
 
 ```bash
 pip install -r requirements.txt && pip install -e .
-pytest                                           # about 80 s
-python -m experiments.run --exp coupling         # step 6; appends to experiments/results/runs.jsonl
+pytest                                           # about 90 s
 python experiments/hierarchy_figure.py
 ```
 
@@ -119,18 +127,34 @@ Presets: `base`, `coupling_zero`, `coupling_low`, `coupling_high` (both coupling
 - `horizon`: minutes ahead. `target`: `delta_temp` or `temp`.
 - `include_loop_sensors`, `include_server_coolant`: add loop or coolant temperatures as features.
 
-## Baseline models (`experiments/models.py`)
+## The task and the models (`models/`)
 
-| model | what it sees | why it is there |
+**Task.** From the state at minute k (each chip's sensor temperature, load and power, ambient
+temperature, time of day, position) and the load schedule for the next 5 minutes, predict
+each chip's temperature change 5 minutes later. Every model gets the same features, the same
+samples and the same split. Error is test RMSE in deg C.
+
+| name | what it is | why it is there |
 |---|---|---|
-| per-chip ridge | one chip's own features, linear | floor: what a chip can do alone |
-| flat MLP | all chips' features in one vector | the "general MLP" comparison: all the information, no structure |
-| GCN | each chip's features plus messages along a graph, weights shared across chips | the model under test |
-| GCN with no edges | the same network without messages | separates the effect of the graph from the effect of the network |
-| hybrid | ridge, then a GCN on its residuals | optional extra |
+| `persistence` | predicts no change | trivial reference |
+| `ridge` | one linear model per chip on its own features | what a chip can do alone |
+| `flat_mlp` | every chip's features in one vector, one output per chip | the "general MLP": all the information, no structure, tied to one layout |
+| `agg_mlp` | one MLP shared by all chips, fed rack / CDU / hall averages and the upstream sum | hand-built hierarchy features: the strong baseline |
+| `typed_gcn` | message passing on a graph, one weight matrix per edge type, 4 layers | the main model |
+| `updown` | one sweep up the hierarchy, one sweep down | the level-by-level variant |
 
-The GCN here uses one weighted adjacency and ignores edge types, and it does not yet train on
-chip nodes only, so it cannot use the `hierarchy` graph as is.
+Options of `run_model`:
+
+- `typed_gcn`: `graph="hierarchy" | "geometric" | "true" | "random" | "none"` (the last is
+  the same network without messages); `typed=False` folds the edge types into one;
+  `TrainConfig(layers=...)` sets the depth.
+- `updown`: `down=False` keeps only the upward sweep.
+
+On the hierarchy graph the rack, CDU and facility nodes start with no information except
+their level, so a graph model has to add up the chips below a node by passing messages.
+Information moves one hop per layer: 2 layers reach the rack, 4 the CDU, 6 the facility loop
+(`tests/test_models.py` checks this exactly). The graph models and `agg_mlp` have no weights
+that depend on the number of chips and can be moved to another layout; `flat_mlp` cannot.
 
 ## Note on AI use
 

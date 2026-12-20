@@ -64,10 +64,12 @@ def test_load_dataset_levels(small, level, n_nodes):
     T = small.n_steps - 1
     F = len(arrays["feature_names"])
     assert arrays["X"].shape == (T, n_nodes, F) and arrays["Y"].shape == (T, n_nodes)
-    assert data.x.shape == (n_nodes, T, F) and data.y.shape == (n_nodes, T)
-    assert data.num_nodes == n_nodes and data.pos.shape == (n_nodes, 3)
-    assert data.edge_index.shape[0] == 2 and data.edge_attr.shape == (data.edge_index.shape[1], 2)
-    assert int(data.edge_index.max()) < n_nodes
+    if data is not None:  # the PyG view exists only when torch_geometric is installed (optional)
+        assert data.x.shape == (n_nodes, T, F) and data.y.shape == (n_nodes, T)
+        assert data.num_nodes == n_nodes and data.pos.shape == (n_nodes, 3)
+        assert data.edge_index.shape[0] == 2 and data.edge_attr.shape == (data.edge_index.shape[1], 2)
+        assert int(data.edge_index.max()) < n_nodes
+    assert arrays["edge_index"].shape[0] == 2 and (not arrays["edge_index"].size or int(arrays["edge_index"].max()) < n_nodes)
     assert np.isfinite(arrays["X"]).all() and np.isfinite(arrays["Y"]).all()
     assert ds is small
 

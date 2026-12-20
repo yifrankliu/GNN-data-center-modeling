@@ -9,6 +9,7 @@ generator, the loader, the models or the tests, and nothing here is maintained.
 | `HANDOFF.md`, `docs/for_teammates.md`, `docs/message_draft.md` | notes from the first build session. They describe the earlier air-cooled model |
 | `docs/results.md`, `docs/img/`, `experiments/results/` | results of the validation experiments on the earlier air-cooled model. Not valid for the current liquid-cooled model |
 | `experiments/report.py`, `experiments/diagnostics.py` | scripts that turned those results into tables and plots |
+| `experiments/models.py`, `experiments/run.py`, `tests/test_experiments.py` | the first set of baselines (ridge, flat MLP, untyped GCN) and their experiment runner, replaced by `models/` |
 | `app.py` | Streamlit GUI for generating and exporting datasets |
 | `dcsim/cli.py`, `dcsim/__main__.py` | command-line tool (`python -m dcsim ...`) |
 | `dcsim/plots.py`, `docs/*.png` | sanity plots (load curve, rack heat map, chip vs neighbour) |

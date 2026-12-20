@@ -10,3 +10,6 @@ __pycache__/
 *.egg-info/
 .venv/
 .streamlit/secrets.toml
+
+# write-up folder (kept local, not shared through the repo)
+report/
