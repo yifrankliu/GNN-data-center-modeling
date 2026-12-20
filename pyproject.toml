@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dcsim"
+version = "0.1.0"
+description = "Synthetic data-center thermal data generator (S&DS 3650 final project)"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26", "scipy>=1.11", "pandas>=2.0", "pyyaml>=6.0", "matplotlib>=3.8"]
+
+[project.optional-dependencies]
+ml = ["torch>=2.2,<2.16", "torch_geometric>=2.5"]
+app = ["streamlit>=1.50"]
+dev = ["pytest>=8.0"]
+
+[tool.setuptools]
+packages = ["dcsim"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
