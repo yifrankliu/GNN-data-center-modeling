@@ -80,3 +80,22 @@ seed,experiment,label,model,graph,layers,typed,down,train_on,train_days,test_on,
 2,graph,"GCN, floor-plan graph",typed_gcn,geometric,4,1,1,base,10,base,0.50201,0.33954,8.55377,0.52009,60,7137,27335.6,typed_gcn|geometric|4|1|1|base|10
 2,graph,"GCN, true-influence graph",typed_gcn,true,4,1,1,base,10,base,0.31628,0.20852,8.55377,0.32083,60,7137,565.5,typed_gcn|true|4|1|1|base|10
 2,graph,"GCN, plumbing, 2 layers",typed_gcn,hierarchy,2,1,1,base,10,base,0.39175,0.25421,8.55377,0.39698,60,7937,180.6,typed_gcn|hierarchy|2|1|1|base|10
+2,graph,"GCN, plumbing, 6 layers",typed_gcn,hierarchy,6,1,1,base,10,base,0.30953,0.20316,8.55377,0.3137,60,28545,4456.4,typed_gcn|hierarchy|6|1|1|base|10
+2,graph,"GCN, plumbing, one edge type",typed_gcn,hierarchy,4,0,1,base,10,base,0.39552,0.27059,8.55377,0.39708,60,7393,137.6,typed_gcn|hierarchy|4|0|1|base|10
+2,graph,Up-down sweep,updown,,0,1,1,base,10,base,0.30559,0.19559,8.55377,0.31035,60,19297,318.0,updown||0|1|1|base|10
+2,graph,Up-down sweep,updown,,0,1,1,base,10,layout_b,0.32502,0.20638,8.45426,,60,19297,,updown||0|1|1|base|10
+2,graph,Up-down sweep,updown,,0,1,1,base,10,layout_c,0.44226,0.29078,9.06888,,60,19297,,updown||0|1|1|base|10
+2,graph,Upward sweep only,updown,,0,1,0,base,10,base,0.36442,0.24318,8.55377,0.36357,60,19297,384.5,updown||0|1|0|base|10
+2,size,Flat MLP,flat_mlp,,0,1,1,base,1,base,8.46623,6.16223,8.55377,8.76308,35,296576,18.5,flat_mlp||0|1|1|base|1
+2,size,Hand-built MLP,agg_mlp,,0,1,1,base,1,base,0.41682,0.28928,8.55377,0.42565,60,6657,97.9,agg_mlp||0|1|1|base|1
+2,size,"GCN, plumbing graph",typed_gcn,hierarchy,4,1,1,base,1,base,0.44966,0.31246,8.55377,0.43223,50,18241,351.5,typed_gcn|hierarchy|4|1|1|base|1
+2,size,Flat MLP,flat_mlp,,0,1,1,base,3,base,3.00767,1.77739,8.55377,3.18549,60,296576,33.9,flat_mlp||0|1|1|base|3
+2,size,Hand-built MLP,agg_mlp,,0,1,1,base,3,base,0.38724,0.26456,8.55377,0.39063,60,6657,93.0,agg_mlp||0|1|1|base|3
+2,size,"GCN, plumbing graph",typed_gcn,hierarchy,4,1,1,base,3,base,0.37769,0.24682,8.55377,0.36518,60,18241,410.8,typed_gcn|hierarchy|4|1|1|base|3
+2,size,Flat MLP,flat_mlp,,0,1,1,base,7,base,1.47279,0.88885,8.55377,1.69647,60,296576,32.3,flat_mlp||0|1|1|base|7
+2,size,Hand-built MLP,agg_mlp,,0,1,1,base,7,base,0.37474,0.25041,8.55377,0.38642,60,6657,91.9,agg_mlp||0|1|1|base|7
+2,size,"GCN, plumbing graph",typed_gcn,hierarchy,4,1,1,base,7,base,0.31687,0.20212,8.55377,0.32297,60,18241,418.7,typed_gcn|hierarchy|4|1|1|base|7
+2,transfer,"GCN, plumbing graph",typed_gcn,hierarchy,4,1,1,layout_b,10,layout_b,0.31428,0.19945,8.45426,0.30427,60,18241,692.4,typed_gcn|hierarchy|4|1|1|layout_b|10
+2,transfer,Hand-built MLP,agg_mlp,,0,1,1,layout_b,10,layout_b,0.37591,0.25004,8.45426,0.37071,60,6657,141.5,agg_mlp||0|1|1|layout_b|10
+2,transfer,"GCN, plumbing graph",typed_gcn,hierarchy,4,1,1,layout_c,10,layout_c,0.31287,0.20622,9.06888,0.30879,60,18241,466.5,typed_gcn|hierarchy|4|1|1|layout_c|10
+2,transfer,Hand-built MLP,agg_mlp,,0,1,1,layout_c,10,layout_c,0.33166,0.2194,9.06888,0.32976,60,6657,119.6,agg_mlp||0|1|1|layout_c|10
