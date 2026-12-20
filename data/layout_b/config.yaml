@@ -1,0 +1,136 @@
+format_version: 1
+seed: 3651
+config:
+  loop_coupling: 1.0
+  intra_server_coupling: 1.0
+  heterogeneity: 0.02
+  scheduler_policy: random
+  sensor_noise: 0.1
+  layout: B
+  days: 14.0
+  seed: 3651
+  dt_s: 5.0
+  save_every_s: 60.0
+  start_weekday: 1
+  burn_in_hours: 6.0
+  offpeak_load: 0.25
+  peak_load: 0.8
+  peak_start_hour: 9.0
+  peak_end_hour: 17.0
+  ramp_hours: 0.5
+  job_duration_median_min: 20.0
+  job_duration_sigma: 0.8
+  job_duration_max_hours: 12.0
+  job_min_chips: 1
+  job_max_chips: 8
+  job_min_intensity: 0.3
+  job_max_intensity: 1.0
+  p_idle_w: 150.0
+  p_max_w: 1000.0
+  rho_coolant: 997.0
+  cp_coolant: 4180.0
+  coolant_flow_lpm: 6.0
+  t_ambient_mean_c: 20.0
+  t_ambient_diurnal_amp_c: 3.0
+  t_ambient_noise_c: 0.5
+  t_ambient_noise_tau_h: 2.0
+  rack_approach_c: 1.5
+  cdu_approach_c: 4.0
+  tower_approach_c: 4.0
+  rack_tau_s: 60.0
+  cdu_tau_s: 300.0
+  facility_tau_s: 1800.0
+  rack_coupling: 1.0
+  cdu_coupling: 1.0
+  facility_coupling: 1.0
+  r_chip_k_per_w: 0.05
+  c_chip_j_per_k: 800.0
+  g_cond_w_per_k: 0.6
+  throttle_temp_c: 90.0
+  throttle_factor: 0.7
+  throttle_hysteresis_c: 2.0
+  hetero_r_coef: 1.0
+  hetero_c_coef: 1.0
+  hetero_flow_coef: 0.5
+  hetero_loop_coef: 1.0
+  hetero_offset_c: 10.0
+  hetero_clip_sigma: 2.0
+  val_days: 2.0
+  test_days: 2.0
+meta:
+  dcsim_version: 0.1.0
+  git_commit: 69cbe22e77c897508424787d5766acfb3fa516d7-dirty
+  seed: 3651
+  preset: layout_b
+  generation_seconds: 2.113
+  util_overridden: false
+  content_hash: b773ed42a38a7a7191b50e48fa52818466b1aa6cb56ab5bd9c5f83581bb7b146
+  checks:
+  - name: finite
+    status: pass
+    detail: all time series are finite
+  - name: temperature_range
+    status: pass
+    detail: chip temperatures span 25.2 to 87.5 C (allowed 15-105)
+  - name: utilization_range
+    status: pass
+    detail: utilization in [0.00, 1.00]
+  - name: decoupled_at_zero_coupling
+    status: skip
+    detail: coupling is non-zero
+  - name: identical_chips_at_zero_heterogeneity
+    status: skip
+    detail: heterogeneity is non-zero
+  - name: chronological_split
+    status: pass
+    detail: train/val/test = 14400/2880/2880 samples
+  - name: runtime
+    status: pass
+    detail: generated in 2.1 s (budget 30 s)
+arrays:
+  G_cond: (N, N) true effective chip-chip conductance (intra_server_coupling applied),
+    W/K
+  day_of_week: (K,) 0 = Monday ... 6 = Sunday
+  geo_cdu_edge_dist: (E_c,)
+  geo_cdu_edge_index: (2, E_c) CDU adjacency (neighbours in id order)
+  geo_cdu_edge_type: (E_c,)
+  geo_chip_edge_dist: (E,) Euclidean distance between the two chips, m
+  geo_chip_edge_index: (2, E) geometric chip adjacency, row 0 = source, row 1 = target
+  geo_chip_edge_type: (E,) 0 same_server, 1 vertical, 2 lateral, 3 cross_aisle
+  geo_rack_edge_dist: (E_r,)
+  geo_rack_edge_index: (2, E_r) geometric rack adjacency
+  geo_rack_edge_type: (E_r,)
+  geo_server_edge_dist: (E_s,)
+  geo_server_edge_index: (2, E_s) geometric server adjacency
+  geo_server_edge_type: (E_s,)
+  hier_edge_index: (2, E_h) hierarchy graph, row 0 = source, row 1 = target
+  hier_edge_type: (E_h,) 0 chain_down, 1 chain_up, 2 up (child -> parent), 3 down
+    (parent -> child)
+  hier_node_level: '(N + L,) hierarchy-graph node level: 0 chip, 1 rack, 2 CDU, 3
+    facility (chips first, then loops)'
+  hour_of_day: (K,) local hour in [0, 24)
+  influence: (N, N) true steady-state gain dT_i/dP_j, K/W (all coupling paths combined)
+  loop_influence: (L, N) true steady-state gain dtheta_n/dP_j, K/W
+  loop_level: '(L,) level of each cooling loop: 1 rack, 2 CDU, 3 facility; loops are
+    ordered racks, CDUs, facility'
+  loop_members: (L, N) bool, chip sits below the loop
+  loop_parent: (L,) index of the parent loop, -1 for the facility loop
+  loop_resistance: (L,) true effective approach resistance (couplings applied), K/W
+  loop_tau: (L,) loop lag, s
+  power: (K, N) chip power at the start of tick k, W (after throttling)
+  t_ambient: (K,) outdoor wet-bulb temperature seen by the cooling tower, deg C
+  t_cdu: (K, n_cdu) CDU secondary supply temperature, deg C
+  t_facility: (K,) facility water temperature leaving the cooling tower, deg C
+  t_inlet: (K, S) server coolant inlet temperature (= its rack loop), deg C
+  t_outlet: (K, S) server coolant outlet temperature, deg C
+  t_rack: (K, R) rack-loop temperature = coolant inlet of every server in the rack,
+    deg C
+  temp_obs: (K, N) sensor reading = true + fixed offset + noise, deg C
+  temp_true: (K, N) true chip temperature at the start of tick k, deg C
+  test_idx: (n_test,)
+  throttle: (K, N) bool, chip is throttled at the start of tick k
+  time_s: (K,) seconds since dataset start; sample k is the state at the start of
+    tick k
+  train_idx: (n_train,) chronological sample indices
+  util: (K, N) chip utilization in [0, 1] applied during tick k
+  val_idx: (n_val,)

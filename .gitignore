@@ -1,5 +1,5 @@
 # generated datasets (the loader regenerates and caches them on first use)
-data/
+data/*
 exports/
 experiments/cache/
 *.npz
@@ -13,3 +13,14 @@ __pycache__/
 
 # write-up folder (kept local, not shared through the repo)
 report/
+
+# earlier write-ups, GUI and old results (kept local)
+archive/
+
+# the three frozen datasets are tracked so results can be reproduced (see dcsim/frozen_datasets.json)
+!data/base/
+!data/layout_b/
+!data/layout_c/
+!data/base/data.npz
+!data/layout_b/data.npz
+!data/layout_c/data.npz

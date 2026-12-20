@@ -173,6 +173,21 @@ def test_load_dataset_by_name_caches_and_by_params(tmp_path):
         dcsim.load_dataset("not_a_preset", data_dir=tmp_path)
 
 
+def test_frozen_datasets(base, tmp_path, monkeypatch):
+    import json
+    from dcsim import loader
+    frozen = json.loads(loader.FROZEN_FILE.read_text())
+    assert set(frozen) == {"base", "layout_b", "layout_c"}
+    assert base.content_hash() == frozen["base"]
+    for name in ("layout_b", "layout_c"):
+        assert dcsim.generate(preset=name).content_hash() == frozen[name], name
+    fake = tmp_path / "frozen.json"
+    fake.write_text(json.dumps({"base": "0" * 64}))
+    monkeypatch.setattr(loader, "FROZEN_FILE", fake)
+    with pytest.raises(RuntimeError, match="frozen fingerprint"):
+        loader.check_frozen("base", base)
+
+
 def test_hierarchy_graph_loader(small):
     """graph="hierarchy": chips first, then one node per rack, CDU and the facility loop."""
     N, L = small.n_chips, small.n_racks + small.n_cdus + 1

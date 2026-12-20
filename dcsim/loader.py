@@ -6,6 +6,7 @@ the sensor temperature ``horizon`` steps later.
 """
 from __future__ import annotations
 
+import json
 import os
 import warnings
 from pathlib import Path
@@ -42,6 +43,20 @@ def default_data_dir() -> Path:
     return Path(env) if env else Path(__file__).resolve().parent.parent / "data"
 
 
+FROZEN_FILE = Path(__file__).with_name("frozen_datasets.json")   # preset name -> content hash
+
+
+def check_frozen(name: str, ds: Dataset) -> None:
+    """Stop if a frozen preset's data differ from the fingerprint recorded in FROZEN_FILE."""
+    frozen = json.loads(FROZEN_FILE.read_text()) if FROZEN_FILE.exists() else {}
+    if name in frozen and ds.content_hash() != frozen[name]:
+        raise RuntimeError(
+            f"dataset {name!r} does not match its frozen fingerprint "
+            f"(expected {frozen[name][:12]}, got {ds.content_hash()[:12]}). "
+            f"The generator code or settings changed, or this machine computes it differently. "
+            f"Use a shared copy of the data folder, or update {FROZEN_FILE.name} if the change is intended.")
+
+
 def get_dataset(name_or_params: Union[str, Path, Dict[str, Any], SimConfig, Dataset],
                 data_dir: Optional[Union[str, Path]] = None, cache: bool = True) -> Dataset:
     """Resolve a preset name, folder path, parameter dict, config or Dataset to a Dataset.
@@ -67,9 +82,11 @@ def get_dataset(name_or_params: Union[str, Path, Dict[str, Any], SimConfig, Data
     if (folder / "config.yaml").exists():
         ds = load_saved(folder)
         if ds.config == preset_config(name):
+            check_frozen(name, ds)
             return ds
         warnings.warn(f"{folder} was generated with a different config than preset {name!r}; regenerating")
     ds = generate(preset=name)
+    check_frozen(name, ds)
     if cache:
         save_dataset(ds, folder)
     return ds

@@ -23,9 +23,8 @@ models/                the models and their training
   baselines.py         per-chip ridge, flat MLP, MLP with hand-built hierarchy features
   train.py             one training loop, scoring, run_model()
 experiments/
-  hierarchy_figure.py  makes docs/hierarchy.png
-tests/                 tests of the physics, the checks, the loader and the models
-docs/hierarchy.png     figure: the coupling is nested by the cooling hierarchy
+  hierarchy_figure.py  draws hierarchy.png
+  hierarchy.png        figure: the coupling is nested by the cooling hierarchy
 report/                LaTeX template for the write-up
 archive/               everything that is not needed for the project (see archive/README.md)
 ```
@@ -63,6 +62,14 @@ pytest                                           # about 90 s
 python experiments/hierarchy_figure.py
 ```
 
+The three datasets the experiments use (`base`, `layout_b`, `layout_c`) are frozen: their
+fingerprints are in `dcsim/frozen_datasets.json`, and loading one by name stops with an error
+if the data do not match. To check your copy:
+
+```bash
+python -c "import dcsim; [dcsim.load_dataset(n) for n in ('base','layout_b','layout_c')]; print('ok')"
+```
+
 ## The model
 
 Layout A is 2 CDUs x 2 racks x 8 servers x 4 chips = 128 chips. The chips of a server sit in
@@ -85,9 +92,9 @@ ambient, with lags of 1, 5 and 30 minutes. A chip throttles to 70 % power above 
 
 The result is nested coupling: how much one chip warms another depends on the lowest loop
 they share (same rack > same CDU > same hall), plus preheat for a chip downstream on the same
-line. `docs/hierarchy.png` shows it.
+line. `experiments/hierarchy.png` shows it.
 
-![The coupling is nested by the cooling hierarchy](docs/hierarchy.png)
+![The coupling is nested by the cooling hierarchy](experiments/hierarchy.png)
 
 Simplifications: loops are lumped (no pipe-flow or pump model, fixed flows); the rack term is
 a stand-in for what a rack shares; the facility loop sees the chips' heat without the CDU lag.
