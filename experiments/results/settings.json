@@ -1,0 +1,43 @@
+{
+  "training": {
+    "common": {
+      "batch_size": 128,
+      "max_epochs": 60,
+      "patience": 15,
+      "schedule": "cosine",
+      "epoch_samples": 14400,
+      "weight_decay": 1e-05,
+      "hidden": 32
+    },
+    "learning_rate": {
+      "flat_mlp": 0.003,
+      "agg_mlp": 0.01,
+      "typed_gcn": 0.005,
+      "updown": 0.005
+    },
+    "horizon": 5,
+    "full_days": 10,
+    "sizes": [
+      1,
+      3,
+      7
+    ],
+    "source": "base",
+    "targets": [
+      "layout_b",
+      "layout_c"
+    ]
+  },
+  "datasets": {
+    "base": "d05859686af449c1ddfc45a22826b877ba627ed3ef0ee94fd96840c0593b5264",
+    "layout_b": "4a8f4da08217cb1f37d959c894bd98a82ac84d49853150139e5bdbf9a9051b8c",
+    "layout_c": "f186f737fdbde3597d0bfc590b7fb18c914673e37a0b1fcf713e1732f832bfdc"
+  },
+  "environment": {
+    "python": "3.13.13",
+    "torch": "2.16.0+cpu",
+    "numpy": "2.5.5",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "threads": 10
+  }
+}
