@@ -16,7 +16,9 @@ Three experiments, all on the frozen datasets (dcsim/frozen_datasets.json):
 
 Every finished run is appended to ``<out>/runs.csv`` straight away, and a run
 that is already there is skipped, so the script can be stopped and started
-again at any point.  Seeds are the outer loop: after the first pass there is a
+again at any point (an interrupted run starts over; none takes more than a few
+minutes).  The trained weights of every neural model are saved next to it in
+``<out>/weights/``.  Seeds are the outer loop: after the first pass there is a
 complete set of results, and later seeds only add error bars.
 ``experiments/figures.py`` turns the file into figures and tables.
 """
@@ -183,6 +185,13 @@ class Data:
         return self._other(("moved", hall), lambda: prepare(hall, stats=stats))
 
 
+def weights_path(out: Path, job: Job, seed: int) -> Path:
+    """Where a trained model's weights go.  To use them again:
+    ``model = models.build_model(job.model, prep, train_config(job, seed, False), **options(job, seed))``
+    then ``model.load_state_dict(torch.load(path))``."""
+    return out / "weights" / (job.key.replace("||", "|-|").replace("|", "_") + f"_seed{seed}.pt")
+
+
 def row(job: Job, seed: int, test_on: str, r: Dict) -> Dict:
     out = dict(seed=seed, experiment=job.experiment, label=job.label, model=job.model, graph=job.graph,
                layers=job.layers, typed=int(job.typed), down=int(job.down), train_on=job.train_on,
@@ -274,6 +283,10 @@ def main() -> None:
             r = run_model(job.model, prep, train_config(job, seed, args.quick), return_model=True,
                           **options(job, seed))
             rows = [row(job, seed, job.train_on, r)]
+            if isinstance(r["fitted"], torch.nn.Module):
+                path = weights_path(out, job, seed)
+                path.parent.mkdir(exist_ok=True)
+                torch.save(r["fitted"].state_dict(), path)
             for hall in job.transfer_to:
                 other = data.moved(hall)
                 rows.append(row(job, seed, hall, dict(score(moved_prediction(job, r["fitted"], other), other),
