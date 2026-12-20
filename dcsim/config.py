@@ -1,7 +1,8 @@
-"""Configuration, layouts and named presets for the data-center thermal simulator.
+"""Configuration, layouts and named presets for the liquid-cooled data-center
+thermal simulator.
 
 Every number that shapes a dataset lives in :class:`SimConfig`.  The eight
-"exposed" parameters (the ones the Streamlit app puts on sliders) come first;
+"exposed" parameters (the main knobs) come first;
 everything after them is a physical constant or modelling choice with a
 documented default.
 """
@@ -17,15 +18,19 @@ from typing import Any, Dict
 
 @dataclass(frozen=True)
 class LayoutSpec:
-    """Room geometry.  Racks stand side by side in rows; servers stack
-    vertically in a rack; chips sit in a line along the airflow inside a
-    server (slot 0 is at the cold-aisle inlet, the last slot at the exhaust)."""
+    """Room geometry and plumbing.  Racks stand side by side in rows; servers
+    stack vertically in a rack; the chips of a server sit in series on one
+    cold-plate line (slot 0 gets the coolant first, the last slot gets it
+    last).  Consecutive racks share a coolant distribution unit (CDU):
+    ``cdu_id = rack_id // racks_per_cdu``.  All CDUs hang off one facility
+    water loop."""
 
     name: str
     rows: int
     racks_per_row: int
     servers_per_rack: int
     chips_per_server: int
+    racks_per_cdu: int = 2
     rack_pitch_m: float = 0.6      # x distance between rack centres
     row_pitch_m: float = 2.4       # y distance between rows (aisle pitch)
     rack_height_m: float = 1.8     # usable height shared by the servers
@@ -38,6 +43,10 @@ class LayoutSpec:
         return self.rows * self.racks_per_row
 
     @property
+    def n_cdus(self) -> int:
+        return -(-self.n_racks // self.racks_per_cdu)
+
+    @property
     def n_servers(self) -> int:
         return self.n_racks * self.servers_per_rack
 
@@ -47,12 +56,12 @@ class LayoutSpec:
 
 
 LAYOUTS: Dict[str, LayoutSpec] = {
-    # default: 4 racks x 8 servers x 4 chips = 128 chips, one row
-    "A": LayoutSpec("A", rows=1, racks_per_row=4, servers_per_rack=8, chips_per_server=4),
-    # two rows of three racks: 6 racks x 8 servers x 4 chips = 192 chips
-    "B": LayoutSpec("B", rows=2, racks_per_row=3, servers_per_rack=8, chips_per_server=4),
-    # one long row of tall racks with 2-chip servers: 6 x 10 x 2 = 120 chips
-    "C": LayoutSpec("C", rows=1, racks_per_row=6, servers_per_rack=10, chips_per_server=2),
+    # default: 2 CDUs x 2 racks x 8 servers x 4 chips = 128 chips, one row
+    "A": LayoutSpec("A", rows=1, racks_per_row=4, servers_per_rack=8, chips_per_server=4, racks_per_cdu=2),
+    # two rows of three racks, one CDU per row: 2 CDUs x 3 racks x 8 x 4 = 192 chips
+    "B": LayoutSpec("B", rows=2, racks_per_row=3, servers_per_rack=8, chips_per_server=4, racks_per_cdu=3),
+    # one long row of tall racks with 2-chip servers: 3 CDUs x 2 racks x 10 x 2 = 120 chips
+    "C": LayoutSpec("C", rows=1, racks_per_row=6, servers_per_rack=10, chips_per_server=2, racks_per_cdu=2),
 }
 
 SCHEDULER_POLICIES = ("random", "pack", "spread")
@@ -67,8 +76,8 @@ BASE_SEED = 3650
 @dataclass(frozen=True)
 class SimConfig:
     # ---- exposed parameters -------------------------------------------------
-    recirculation_scale: float = 1.0     # multiplier on the recirculation matrix D
-    intra_server_coupling: float = 1.0   # multiplier on air preheat + chip-chip conduction
+    loop_coupling: float = 1.0           # multiplier on the rack, CDU and facility loop temperature rises
+    intra_server_coupling: float = 1.0   # multiplier on coolant preheat + chip-chip conduction
     heterogeneity: float = 0.02          # relative spread (std) of per-chip R and C; 0 = identical
     scheduler_policy: str = "random"     # "random" | "pack" | "spread"
     sensor_noise: float = 0.1            # std of white sensor noise, deg C
@@ -97,28 +106,34 @@ class SimConfig:
     job_max_intensity: float = 1.0
 
     # ---- power --------------------------------------------------------------
-    p_idle_w: float = 200.0
-    p_max_w: float = 400.0
+    p_idle_w: float = 150.0
+    p_max_w: float = 1000.0
 
-    # ---- air ----------------------------------------------------------------
-    rho_air: float = 1.168               # kg/m^3
-    cp_air: float = 1004.0               # J/(kg K)
-    airflow_m3s: float = 0.1             # per-server volumetric airflow
-    t_supply_mean_c: float = 18.0
-    t_supply_diurnal_amp_c: float = 0.5  # sinusoid peaking at 15:00
-    t_supply_noise_c: float = 0.3        # stationary std of an OU process
-    t_supply_noise_tau_h: float = 2.0
+    # ---- coolant and ambient ------------------------------------------------
+    rho_coolant: float = 997.0           # kg/m^3 (water)
+    cp_coolant: float = 4180.0           # J/(kg K)
+    coolant_flow_lpm: float = 6.0        # per-server coolant flow, litres per minute
+    t_ambient_mean_c: float = 20.0       # outdoor wet-bulb temperature seen by the cooling tower
+    t_ambient_diurnal_amp_c: float = 3.0 # sinusoid peaking at 15:00
+    t_ambient_noise_c: float = 0.5       # stationary std of an OU process
+    t_ambient_noise_tau_h: float = 2.0
 
-    # ---- recirculation matrix D (server x server, K/W) ----------------------
-    recirc_mean_gain_k_per_w: float = 0.0025  # mean row sum of D at scale 1
-    recirc_decay_m: float = 0.6               # e-folding distance
-    recirc_vertical_asym: float = 0.5         # heat rises: (1+a) upward, (1-a) downward
-    recirc_top_boost: float = 1.5             # extra susceptibility at rack top (x(1+b*(z/zmax)^2))
-    recirc_row_end_boost: float = 0.5         # extra susceptibility for racks at row ends
+    # ---- cooling loops (rack manifold -> CDU -> facility water / cooling tower)
+    # Each loop sits above its parent by  approach * (heat load / full-load heat),
+    # and follows that value with a first-order lag.
+    rack_approach_c: float = 1.5         # rack coolant inlet above CDU supply at full rack load
+    cdu_approach_c: float = 4.0          # CDU supply above facility water at full CDU load
+    tower_approach_c: float = 4.0        # facility water above ambient wet-bulb at full hall load
+    rack_tau_s: float = 60.0             # lag of the rack-level loop
+    cdu_tau_s: float = 300.0             # lag of the CDU secondary loop
+    facility_tau_s: float = 1800.0       # lag of the facility water loop
+    rack_coupling: float = 1.0           # per-level multipliers (on top of loop_coupling)
+    cdu_coupling: float = 1.0
+    facility_coupling: float = 1.0
 
     # ---- chip RC network ----------------------------------------------------
-    r_chip_k_per_w: float = 0.14         # chip-to-air thermal resistance
-    c_chip_j_per_k: float = 800.0        # chip + heatsink heat capacity (tau = RC = 112 s)
+    r_chip_k_per_w: float = 0.05         # chip-to-coolant thermal resistance (cold plate)
+    c_chip_j_per_k: float = 800.0        # chip + cold plate heat capacity (tau = RC = 40 s)
     g_cond_w_per_k: float = 0.6          # conductance 1/R_ij between adjacent slots at coupling 1
     throttle_temp_c: float = 90.0
     throttle_factor: float = 0.7         # power multiplier while throttled (30 % cut)
@@ -127,7 +142,8 @@ class SimConfig:
     # ---- heterogeneity spreads (multiplied by `heterogeneity`) --------------
     hetero_r_coef: float = 1.0           # std(log R) = heterogeneity * coef
     hetero_c_coef: float = 1.0           # std(log C)
-    hetero_airflow_coef: float = 0.5     # std(log airflow), per server
+    hetero_flow_coef: float = 0.5        # std(log coolant flow), per server
+    hetero_loop_coef: float = 1.0        # std(log loop resistance), per rack / CDU / facility loop
     hetero_offset_c: float = 10.0        # std(sensor offset) in deg C = heterogeneity * this
     hetero_clip_sigma: float = 2.0       # draws are clipped to +-2 sigma
 
@@ -143,7 +159,8 @@ class SimConfig:
             raise ValueError(
                 f"unknown scheduler_policy {self.scheduler_policy!r}; choose from {SCHEDULER_POLICIES}"
             )
-        for name in ("recirculation_scale", "intra_server_coupling", "heterogeneity", "sensor_noise"):
+        for name in ("loop_coupling", "intra_server_coupling", "heterogeneity", "sensor_noise",
+                     "rack_coupling", "cdu_coupling", "facility_coupling"):
             if getattr(self, name) < 0:
                 raise ValueError(f"{name} must be >= 0")
         if self.days <= 0:
@@ -196,7 +213,7 @@ class SimConfig:
 
 
 EXPOSED_PARAMS = (
-    "recirculation_scale",
+    "loop_coupling",
     "intra_server_coupling",
     "heterogeneity",
     "scheduler_policy",
@@ -214,9 +231,9 @@ EXPOSED_PARAMS = (
 
 PRESETS: Dict[str, Dict[str, Any]] = {
     "base": {},
-    "coupling_zero": {"recirculation_scale": 0.0, "intra_server_coupling": 0.0},
-    "coupling_low": {"recirculation_scale": 0.5, "intra_server_coupling": 0.5},
-    "coupling_high": {"recirculation_scale": 2.0, "intra_server_coupling": 2.0},
+    "coupling_zero": {"loop_coupling": 0.0, "intra_server_coupling": 0.0},
+    "coupling_low": {"loop_coupling": 0.5, "intra_server_coupling": 0.5},
+    "coupling_high": {"loop_coupling": 2.0, "intra_server_coupling": 2.0},
     "hetero_zero": {"heterogeneity": 0.0},
     "hetero_high": {"heterogeneity": 0.10},
     "layout_b": {"layout": "B", "seed": BASE_SEED + 1},

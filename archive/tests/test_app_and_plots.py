@@ -23,7 +23,7 @@ def test_streamlit_app_runs_and_exports(tmp_path, monkeypatch):
     assert not at.exception, at.exception
     assert len(at.metric) == 5 and at.metric[0].value == "128"
     # move a slider, pick another scheduler, then export
-    at.slider(key="recirculation_scale").set_value(2.0)
+    at.slider(key="loop_coupling").set_value(2.0)
     at.selectbox(key="scheduler_policy").set_value("pack")
     at.run()
     assert not at.exception, at.exception
@@ -32,5 +32,5 @@ def test_streamlit_app_runs_and_exports(tmp_path, monkeypatch):
     folders = [p for p in tmp_path.iterdir() if p.is_dir()]
     assert len(folders) == 1
     ds = dcsim.load_saved(folders[0])
-    assert ds.config.recirculation_scale == 2.0 and ds.config.scheduler_policy == "pack" and ds.config.days == 1
+    assert ds.config.loop_coupling == 2.0 and ds.config.scheduler_policy == "pack" and ds.config.days == 1
     assert (folders[0] / "config.yaml").exists()

@@ -1,4 +1,4 @@
-"""dcsim: synthetic data-center thermal data generator (S&DS 3650 final project).
+"""dcsim: synthetic liquid-cooled data-center thermal data generator (S&DS 3650 final project).
 
 Quick start::
 

@@ -138,7 +138,7 @@ def _heat(ax, grid, cmap, label, fmt="{:.0f}", vmin=None, vmax=None):
 
 
 def plot_rack_heatmap(ds: Dataset, mask: Optional[np.ndarray] = None, when: str = "weekday peak hours") -> plt.Figure:
-    """Per-server mean inlet temperature and mean chip temperature as a rack elevation."""
+    """Per-server mean coolant inlet temperature and mean chip temperature as a rack elevation."""
     a = ds.arrays
     if mask is None:
         mask = _peak_mask(ds)
@@ -149,7 +149,7 @@ def plot_rack_heatmap(ds: Dataset, mask: Optional[np.ndarray] = None, when: str 
     n_racks = ds.config.layout_spec.n_racks
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(max(9, 2.2 * n_racks + 3), 4.8), constrained_layout=True)
     _heat(ax1, _server_grid(ds, inlet), SEQ_BLUE, "deg C", fmt="{:.1f}")
-    _title(ax1, f"Server inlet air, mean over {when}")
+    _title(ax1, f"Server coolant inlet, mean over {when}")
     _heat(ax2, _server_grid(ds, per_server), SEQ_ORANGE, "deg C", fmt="{:.1f}")
     _title(ax2, f"Chip temperature per server, mean over {when}")
     return fig
@@ -213,7 +213,7 @@ def plot_chip_vs_neighbor(ds: Dataset, chip: Optional[int] = None,
     ax2.plot(t, a["temp_true"][s:e, nb], color=ORANGE, linewidth=2, label=lab_n)
     ax2.set_ylabel("Temperature, deg C")
     ax2.set_xlabel("Minutes (thick: true temperature, thin: sensor reading)")
-    _title(ax2, "Temperature: the downstream chip moves with its neighbour through preheated air and conduction")
+    _title(ax2, "Temperature: the downstream chip moves with its neighbour through preheated coolant and conduction")
     _style(ax2)
     return fig
 

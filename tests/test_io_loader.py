@@ -3,13 +3,12 @@ import pytest
 import yaml
 
 import dcsim
-from dcsim.cli import main as cli_main
 from dcsim.loader import build_graph
 
 
 def test_save_load_roundtrip(small, tmp_path):
     path = dcsim.save_dataset(small, tmp_path / "ds")
-    for f in ("data.npz", "chips.csv", "servers.csv", "racks.csv", "jobs.csv", "edges.csv", "config.yaml"):
+    for f in ("data.npz", "chips.csv", "servers.csv", "racks.csv", "cdus.csv", "jobs.csv", "edges.csv", "config.yaml"):
         assert (path / f).exists(), f
     back = dcsim.load_saved(path)
     assert back.config == small.config
@@ -59,7 +58,7 @@ def test_geometric_graph(small):
     assert set(np.unique(et)) == {0, 1, 2}
 
 
-@pytest.mark.parametrize("level,n_nodes", [("chip", 128), ("server", 32), ("rack", 4)])
+@pytest.mark.parametrize("level,n_nodes", [("chip", 128), ("server", 32), ("rack", 4), ("cdu", 2)])
 def test_load_dataset_levels(small, level, n_nodes):
     data, arrays, ds = dcsim.load_dataset(small, level=level)
     T = small.n_steps - 1
@@ -125,9 +124,13 @@ def test_graph_options(small):
 
 
 def test_feature_options(small):
-    _, a, _ = dcsim.load_dataset(small, history=3, include_server_air=True, known_future_load=True, horizon=5)
+    _, a, _ = dcsim.load_dataset(small, history=3, include_server_coolant=True, include_loop_sensors=True,
+                                 known_future_load=True, horizon=5)
     names = a["feature_names"]
-    assert {"temp_obs_lag2", "t_inlet", "t_outlet", "util_future_mean", "slot_frac", "t_supply"} <= set(names)
+    assert {"temp_obs_lag2", "t_inlet", "t_outlet", "t_rack", "t_cdu", "t_facility", "util_future_mean", "slot_frac",
+            "t_ambient"} <= set(names)
+    # a chip's rack-loop feature is its server's coolant inlet
+    assert np.array_equal(a["X"][:, :, names.index("t_rack")], a["X"][:, :, names.index("t_inlet")])
     k = a["sample_index"]
     assert k[0] == 2
     assert np.allclose(a["X"][:, :, names.index("temp_obs_lag2")], small.arrays["temp_obs"][k - 2])
@@ -168,12 +171,33 @@ def test_load_dataset_by_name_caches_and_by_params(tmp_path):
         dcsim.load_dataset("not_a_preset", data_dir=tmp_path)
 
 
-def test_cli_generate(tmp_path, capsys):
-    assert cli_main(["generate", "--preset", "hetero_zero", "--days", "0.5", "--out", str(tmp_path)]) == 0
-    assert (tmp_path / "hetero_zero" / "data.npz").exists()
-    ds = dcsim.load_saved(tmp_path / "hetero_zero")
-    assert ds.config.heterogeneity == 0 and ds.config.days == 0.5
-    assert cli_main(["generate", "--all", "--days", "0.25", "--out", str(tmp_path / "all")]) == 0
-    assert sorted(p.name for p in (tmp_path / "all").iterdir()) == sorted(dcsim.PRESETS)
-    assert cli_main(["list"]) == 0
-    assert "coupling_high" in capsys.readouterr().out
+def test_hierarchy_graph_loader(small):
+    """graph="hierarchy": chips first, then one node per rack, CDU and the facility loop."""
+    N, L = small.n_chips, small.n_racks + small.n_cdus + 1
+    _, a, _ = dcsim.load_dataset(small, graph="hierarchy")
+    _, chip_only, _ = dcsim.load_dataset(small, graph="none")
+    names = a["feature_names"]
+    assert a["X"].shape[1] == N + L and a["Y"].shape[1] == N + L and a["pos"].shape == (N + L, 3)
+    assert a["node_mask"].sum() == N and a["node_mask"][:N].all() and not a["node_mask"][N:].any()
+    assert a["node_level"].tolist() == [0] * N + [1] * small.n_racks + [2] * small.n_cdus + [3]
+    assert names[-4:] == ["is_chip", "is_rack", "is_cdu", "is_facility"]
+    # chip rows are untouched; loop rows are the mean of the chips below them; loop targets are 0
+    F = len(chip_only["feature_names"])
+    assert np.array_equal(a["X"][:, :N, :F], chip_only["X"]) and np.array_equal(a["Y"][:, :N], chip_only["Y"])
+    util = names.index("util")
+    rack0 = small.chips["rack_id"].to_numpy() == 0
+    assert np.allclose(a["X"][:, N, util], chip_only["X"][:, rack0, util].mean(axis=1), atol=1e-6)
+    assert np.allclose(a["X"][:, N + L - 1, util], chip_only["X"][:, :, util].mean(axis=1), atol=1e-6)
+    assert (a["Y"][:, N:] == 0).all() and a["y_std"] == pytest.approx(chip_only["y_std"])
+    # edges: weights of each type entering a node sum to 1; every chip hears from its rack
+    ei, et, w = a["edge_index"], a["edge_type"], a["edge_weight"]
+    assert int(ei.max()) == N + L - 1
+    total = np.zeros((N + L, 4))
+    np.add.at(total, (ei[1], et), w)
+    assert np.allclose(total[total > 0], 1.0)
+    down = et == 3
+    assert np.array_equal(np.sort(ei[1][down & (ei[1] < N)]), np.arange(N))
+    assert np.array_equal(ei[0][down & (ei[1] < N)], N + small.chips["rack_id"].to_numpy()[ei[1][down & (ei[1] < N)]])
+    with pytest.raises(ValueError):
+        dcsim.load_dataset(small, level="rack", graph="hierarchy")
+

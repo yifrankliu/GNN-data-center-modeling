@@ -36,10 +36,10 @@ def test_zero_coupling_chip_unaffected_by_other_chips_load():
         assert not np.array_equal(alt.arrays["temp_true"][:, mask], ref.arrays["temp_true"][:, mask])
 
 
-@pytest.mark.parametrize("knob", ["recirculation_scale", "intra_server_coupling"])
+@pytest.mark.parametrize("knob", ["loop_coupling", "intra_server_coupling"])
 def test_nonzero_coupling_does_propagate_other_chips_load(knob):
     """Contrast for the test above: either coupling path alone makes a chip feel the others."""
-    params = {"recirculation_scale": 0.0, "intra_server_coupling": 0.0, knob: 1.0}
+    params = {"loop_coupling": 0.0, "intra_server_coupling": 0.0, knob: 1.0}
     cfg = dcsim.SimConfig(days=1, **params)
     from dcsim.workload import simulate_workload
 
@@ -57,8 +57,8 @@ def test_zero_heterogeneity_gives_identical_chips():
     ds = dcsim.generate(preset="hetero_zero", days=1)
     assert np.ptp(ds.chips["R_k_per_w"]) == 0
     assert np.ptp(ds.chips["C_j_per_k"]) == 0
-    assert np.ptp(ds.chips["airflow_m3s"]) == 0
-    assert np.ptp(ds.servers["airflow_m3s"]) == 0
+    assert np.ptp(ds.chips["coolant_flow_lpm"]) == 0
+    assert np.ptp(ds.servers["coolant_flow_lpm"]) == 0
     assert (ds.chips["sensor_offset_c"] == 0).all()
     het = dcsim.generate(preset="hetero_high", days=1)
     assert np.ptp(het.chips["R_k_per_w"]) > 0 and np.ptp(het.chips["C_j_per_k"]) > 0
@@ -91,7 +91,7 @@ def test_checks_run_and_recorded(base):
 
 
 def test_failing_dataset_is_rejected(tmp_path):
-    hot = dict(preset="base", days=1, t_supply_mean_c=70.0)
+    hot = dict(preset="base", days=1, t_ambient_mean_c=70.0)
     with pytest.raises(ValueError, match="temperature_range"):
         dcsim.generate(**hot)
     ds = dcsim.generate(strict=False, **hot)

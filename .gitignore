@@ -1,4 +1,4 @@
-# generated datasets (regenerate with: python -m dcsim generate --all)
+# generated datasets (the loader regenerates and caches them on first use)
 data/
 exports/
 experiments/cache/

@@ -25,7 +25,7 @@ st.set_page_config(page_title="dcsim: data-center thermal generator", layout="wi
 
 EXPORT_ROOT = Path(os.environ.get("DCSIM_EXPORT_DIR", Path(__file__).resolve().parent / "exports"))
 DEFAULTS = SimConfig()
-SLIDER_KEYS = ("recirculation_scale", "intra_server_coupling", "heterogeneity", "scheduler_policy",
+SLIDER_KEYS = ("loop_coupling", "intra_server_coupling", "heterogeneity", "scheduler_policy",
                "sensor_noise", "layout", "days", "seed")
 
 
@@ -49,12 +49,12 @@ with st.sidebar:
     st.header("Parameters")
     st.selectbox("Start from preset", list(PRESETS), key="preset", on_change=apply_preset,
                  help="Loads the preset's values into the controls below.")
-    st.slider("recirculation_scale", 0.0, 3.0, step=0.05, key="recirculation_scale",
-              help="Multiplier on the server-to-server heat recirculation matrix D.")
+    st.slider("loop_coupling", 0.0, 3.0, step=0.05, key="loop_coupling",
+              help="Multiplier on the temperature rise of the rack, CDU and facility cooling loops.")
     st.slider("intra_server_coupling", 0.0, 3.0, step=0.05, key="intra_server_coupling",
-              help="Multiplier on air preheating by upstream chips and chip-to-chip conduction.")
+              help="Multiplier on coolant preheating by upstream chips and chip-to-chip conduction.")
     st.slider("heterogeneity", 0.0, 0.2, step=0.005, format="%.3f", key="heterogeneity",
-              help="Relative spread of per-chip R and C (airflow x0.5, sensor offset x10 C). 0 = identical chips.")
+              help="Relative spread of per-chip R and C (coolant flow x0.5, loop resistance x1, sensor offset x10 C). 0 = identical chips.")
     st.slider("sensor_noise (deg C)", 0.0, 1.0, step=0.01, key="sensor_noise")
     st.selectbox("scheduler_policy", list(SCHEDULER_POLICIES), key="scheduler_policy")
     st.selectbox("layout", list(LAYOUTS), key="layout",
@@ -93,7 +93,7 @@ def show(fig) -> None:
 
 
 tab_load, tab_heat, tab_chip, tab_graph, tab_tables = st.tabs(
-    ["Load", "Rack heat map", "Chip vs neighbour", "Coupling matrices", "Tables"])
+    ["Load", "Rack heat map", "Chip vs neighbour", "Cooling loops", "Tables"])
 
 with tab_load:
     show(plots.plot_daily_load(ds))
@@ -122,15 +122,24 @@ with tab_chip:
 with tab_graph:
     c1, c2 = st.columns(2)
     with c1:
-        show(plots.plot_matrix(a["D"] * 1000, "True recirculation matrix D (server x server)", "K per kW",
-                               block=cfg.layout_spec.servers_per_rack))
+        fig, ax = plt.subplots(figsize=(6, 4.2), constrained_layout=True)
+        days = a["time_s"] / 86400.0
+        ax.plot(days, a["t_ambient"], lw=0.8, label="ambient (wet-bulb)")
+        ax.plot(days, a["t_facility"], lw=0.8, label="facility water")
+        for k in range(a["t_cdu"].shape[1]):
+            ax.plot(days, a["t_cdu"][:, k], lw=0.8, label=f"CDU {k} supply")
+        ax.set_xlabel("day")
+        ax.set_ylabel("deg C")
+        ax.set_title("Cooling-loop temperatures")
+        ax.legend(fontsize=8)
+        show(fig)
     with c2:
         off = a["influence"].copy()
         np.fill_diagonal(off, 0.0)
         show(plots.plot_matrix(off * 1000, "True chip-to-chip influence (diagonal removed)", "K per kW",
                                block=cfg.layout_spec.chips_per_server * cfg.layout_spec.servers_per_rack))
-    st.caption("Both matrices are hidden ground truth saved with the dataset: `D` and `influence` in data.npz. "
-               "Blocks are racks.")
+    st.caption("Loop temperatures are `t_ambient`, `t_facility`, `t_cdu` (and `t_rack`) in data.npz; the influence "
+               "matrix is hidden ground truth, saved as `influence`. Blocks are racks.")
 
 with tab_tables:
     st.subheader("Static chip table (with hidden ground truth)")

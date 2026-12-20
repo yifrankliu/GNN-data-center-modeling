@@ -5,5 +5,4 @@ pyyaml>=6.0
 matplotlib>=3.8
 torch>=2.2,<2.16   # 2.16 dropped torch.jit.script, which torch_geometric 2.8 still imports
 torch_geometric>=2.5
-streamlit>=1.50
 pytest>=8.0

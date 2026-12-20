@@ -22,7 +22,7 @@ import numpy as np
 import torch
 from torch import nn
 
-DYNAMIC = ("temp_obs", "util", "power", "throttle", "t_inlet", "t_outlet", "util_future_mean")
+DYNAMIC = ("temp_obs", "util", "power", "throttle", "t_inlet", "t_outlet", "t_rack", "t_cdu", "util_future_mean")
 
 
 @dataclass

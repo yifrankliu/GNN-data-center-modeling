@@ -1,5 +1,7 @@
 # Handoff
 
+> **Note (19 Dec 2026).** Written for the earlier air-cooled version of the generator. The code is now a liquid-cooled, hierarchical model (see README): `recirculation_scale` is now `loop_coupling`, `include_server_air` is `include_server_coolant`, `t_supply` is `t_ambient`, the `D` matrix is gone, and the numbers below have not been redone.
+
 Written at the end of the autonomous build, 19 December 2026. Read this first; it takes about
 five minutes. Deeper detail: [README.md](README.md) (model, every parameter),
 [docs/results.md](docs/results.md) (experiments), [docs/for_teammates.md](docs/for_teammates.md)

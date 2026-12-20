@@ -24,7 +24,8 @@ def run_checks(ds) -> List[Dict[str, Any]]:
     a, cfg = ds.arrays, ds.config
     out = []
 
-    finite = all(np.isfinite(a[k]).all() for k in ("util", "power", "temp_true", "temp_obs", "t_inlet", "t_outlet"))
+    finite = all(np.isfinite(a[k]).all() for k in ("util", "power", "temp_true", "temp_obs", "t_inlet", "t_outlet",
+                                                "t_rack", "t_cdu", "t_facility"))
     out.append(_result("finite", finite, "all time series are finite" if finite else "NaN or inf present"))
 
     lo = float(min(a["temp_true"].min(), a["temp_obs"].min()))
@@ -39,8 +40,9 @@ def run_checks(ds) -> List[Dict[str, Any]]:
     # influence matrix (and per-chip throttling) no chip can see another's load
     off = a["influence"] - np.diag(np.diag(a["influence"]))
     max_off = float(np.abs(off).max())
-    if cfg.recirculation_scale == 0 and cfg.intra_server_coupling == 0:
-        ok = max_off == 0.0 and float(np.abs(a["D"]).max()) == 0.0 and float(np.abs(a["G_cond"]).max()) == 0.0
+    if cfg.loop_coupling == 0 and cfg.intra_server_coupling == 0:
+        ok = (max_off == 0.0 and float(np.abs(a["loop_resistance"]).max()) == 0.0
+              and float(np.abs(a["G_cond"]).max()) == 0.0)
         out.append(_result("decoupled_at_zero_coupling", ok,
                            f"max off-diagonal steady-state gain = {max_off:.3g} K/W"))
     else:
@@ -48,7 +50,7 @@ def run_checks(ds) -> List[Dict[str, Any]]:
 
     R, C = ds.chips["R_k_per_w"].to_numpy(), ds.chips["C_j_per_k"].to_numpy()
     if cfg.heterogeneity == 0:
-        ok = (np.ptp(R) == 0.0 and np.ptp(C) == 0.0 and np.ptp(ds.servers["airflow_m3s"].to_numpy()) == 0.0
+        ok = (np.ptp(R) == 0.0 and np.ptp(C) == 0.0 and np.ptp(ds.servers["coolant_flow_lpm"].to_numpy()) == 0.0
               and float(np.abs(ds.chips["sensor_offset_c"]).max()) == 0.0)
         out.append(_result("identical_chips_at_zero_heterogeneity", ok,
                            f"R range {np.ptp(R):.3g}, C range {np.ptp(C):.3g}"))

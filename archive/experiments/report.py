@@ -217,7 +217,7 @@ def _sweep(exp, rows, order, labels, xlabel, title_left) -> Dict[str, str]:
 def rep_coupling(rows) -> Dict[str, str]:
     return _sweep("coupling", rows, ["coupling_zero", "coupling_low", "base", "coupling_high"],
                   ["zero (0)", "low (0.5)", "base (1)", "high (2)"],
-                  "Coupling preset (recirculation_scale = intra_server_coupling)", "Error by model as coupling rises")
+                  "Coupling preset (loop_coupling = intra_server_coupling)", "Error by model as coupling rises")
 
 
 def rep_hetero(rows) -> Dict[str, str]:
@@ -412,7 +412,7 @@ def rep_coupling_split(rows) -> Dict[str, str]:
     if df.empty:
         return {}
     df = _series_with_graph(df)
-    order = ["recirculation only", "intra-server only", "both (base)"]
+    order = ["loops only", "intra-server only", "both (base)"]
     series = ["ridge", "gcn_none", "gcn_geometric"]
     fig, ax = plt.subplots(figsize=(8, 4.2), constrained_layout=True)
     dots(ax, df, "label", order, "series", series)

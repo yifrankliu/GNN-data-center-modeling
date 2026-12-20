@@ -5,8 +5,9 @@ A saved dataset is a folder::
     <name>/
       data.npz       compressed arrays: time series, graphs, splits
       chips.csv      static chip table incl. hidden ground truth (R, C, sensor offset)
-      servers.csv    static server table incl. hidden airflow
-      racks.csv      static rack table
+      servers.csv    static server table incl. hidden coolant flow
+      racks.csv      static rack table incl. its CDU and hidden loop resistance
+      cdus.csv       static CDU table incl. hidden loop resistance
       jobs.csv       job table
       edges.csv      geometric chip adjacency (source, target, type, distance)
       config.yaml    full config, seed, git commit, check results, content hash
@@ -32,17 +33,31 @@ ARRAY_DOC = {
     "time_s": "(K,) seconds since dataset start; sample k is the state at the start of tick k",
     "hour_of_day": "(K,) local hour in [0, 24)",
     "day_of_week": "(K,) 0 = Monday ... 6 = Sunday",
-    "t_supply": "(K,) CRAC supply air temperature, deg C",
+    "t_ambient": "(K,) outdoor wet-bulb temperature seen by the cooling tower, deg C",
     "util": "(K, N) chip utilization in [0, 1] applied during tick k",
     "power": "(K, N) chip power at the start of tick k, W (after throttling)",
     "temp_true": "(K, N) true chip temperature at the start of tick k, deg C",
     "temp_obs": "(K, N) sensor reading = true + fixed offset + noise, deg C",
     "throttle": "(K, N) bool, chip is throttled at the start of tick k",
-    "t_inlet": "(K, S) server inlet air temperature, deg C",
-    "t_outlet": "(K, S) server outlet air temperature, deg C",
-    "D": "(S, S) true effective recirculation matrix (recirculation_scale applied), K/W; D[i, j] = inlet rise of i per watt in j",
+    "t_rack": "(K, R) rack-loop temperature = coolant inlet of every server in the rack, deg C",
+    "t_cdu": "(K, n_cdu) CDU secondary supply temperature, deg C",
+    "t_facility": "(K,) facility water temperature leaving the cooling tower, deg C",
+    "t_inlet": "(K, S) server coolant inlet temperature (= its rack loop), deg C",
+    "t_outlet": "(K, S) server coolant outlet temperature, deg C",
     "G_cond": "(N, N) true effective chip-chip conductance (intra_server_coupling applied), W/K",
     "influence": "(N, N) true steady-state gain dT_i/dP_j, K/W (all coupling paths combined)",
+    "loop_level": "(L,) level of each cooling loop: 1 rack, 2 CDU, 3 facility; loops are ordered racks, CDUs, facility",
+    "loop_parent": "(L,) index of the parent loop, -1 for the facility loop",
+    "loop_members": "(L, N) bool, chip sits below the loop",
+    "loop_resistance": "(L,) true effective approach resistance (couplings applied), K/W",
+    "loop_tau": "(L,) loop lag, s",
+    "loop_influence": "(L, N) true steady-state gain dtheta_n/dP_j, K/W",
+    "hier_node_level": "(N + L,) hierarchy-graph node level: 0 chip, 1 rack, 2 CDU, 3 facility (chips first, then loops)",
+    "hier_edge_index": "(2, E_h) hierarchy graph, row 0 = source, row 1 = target",
+    "hier_edge_type": "(E_h,) 0 chain_down, 1 chain_up, 2 up (child -> parent), 3 down (parent -> child)",
+    "geo_cdu_edge_index": "(2, E_c) CDU adjacency (neighbours in id order)",
+    "geo_cdu_edge_type": "(E_c,)",
+    "geo_cdu_edge_dist": "(E_c,)",
     "geo_chip_edge_index": "(2, E) geometric chip adjacency, row 0 = source, row 1 = target",
     "geo_chip_edge_type": "(E,) 0 same_server, 1 vertical, 2 lateral, 3 cross_aisle",
     "geo_chip_edge_dist": "(E,) Euclidean distance between the two chips, m",
@@ -57,7 +72,8 @@ ARRAY_DOC = {
     "test_idx": "(n_test,)",
 }
 
-_FLOAT32 = {"util", "power", "temp_true", "temp_obs", "t_inlet", "t_outlet", "t_supply", "hour_of_day"}
+_FLOAT32 = {"util", "power", "temp_true", "temp_obs", "t_inlet", "t_outlet", "t_ambient", "t_rack", "t_cdu",
+            "t_facility", "hour_of_day"}
 
 
 @dataclass
@@ -67,6 +83,7 @@ class Dataset:
     chips: pd.DataFrame
     servers: pd.DataFrame
     racks: pd.DataFrame
+    cdus: pd.DataFrame
     jobs: pd.DataFrame
     meta: Dict[str, Any] = field(default_factory=dict)
 
@@ -97,6 +114,10 @@ class Dataset:
         return len(self.racks)
 
     @property
+    def n_cdus(self) -> int:
+        return len(self.cdus)
+
+    @property
     def seed(self) -> int:
         return self.config.seed
 
@@ -125,7 +146,8 @@ class Dataset:
         c = self.config
         t = self.arrays["temp_true"]
         return (
-            f"layout {c.layout}: {self.n_racks} racks, {self.n_servers} servers, {self.n_chips} chips | "
+            f"layout {c.layout}: {self.n_cdus} CDUs, {self.n_racks} racks, {self.n_servers} servers, "
+            f"{self.n_chips} chips | "
             f"{self.n_steps} samples ({c.days:g} d @ {c.save_every_s:g} s) | seed {c.seed} | "
             f"util mean {self.arrays['util'].mean():.2f} | temp {t.min():.1f}-{t.max():.1f} C "
             f"(mean {t.mean():.1f}) | throttled {100 * self.arrays['throttle'].mean():.2f} % | "
@@ -160,6 +182,7 @@ def save_dataset(ds: Dataset, path: Union[str, Path], force: bool = False) -> Pa
     ds.chips.to_csv(path / "chips.csv", index=False)
     ds.servers.to_csv(path / "servers.csv", index=False)
     ds.racks.to_csv(path / "racks.csv", index=False)
+    ds.cdus.to_csv(path / "cdus.csv", index=False)
     ds.jobs.to_csv(path / "jobs.csv", index=False)
     ds.edges.to_csv(path / "edges.csv", index=False)
     meta = dict(ds.meta)
@@ -191,6 +214,7 @@ def load_saved(path: Union[str, Path]) -> Dataset:
         chips=pd.read_csv(path / "chips.csv"),
         servers=pd.read_csv(path / "servers.csv"),
         racks=pd.read_csv(path / "racks.csv"),
+        cdus=pd.read_csv(path / "cdus.csv"),
         jobs=jobs,
         meta=doc.get("meta", {}),
     )

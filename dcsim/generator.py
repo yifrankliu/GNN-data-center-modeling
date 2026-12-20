@@ -11,8 +11,8 @@ import numpy as np
 from .checks import failed, run_checks
 from .config import PRESETS, SimConfig, preset_config
 from .dataset import Dataset, cast_for_storage
-from .layout import build_tables, geometric_graphs
-from .thermal import build_hardware, build_state_space, observe, simulate_thermal, supply_temperature
+from .layout import LEVEL_CDU, LEVEL_FACILITY, LEVEL_RACK, build_cdu_table, build_tables, geometric_graphs, hierarchy_graph
+from .thermal import ambient_temperature, build_hardware, build_state_space, observe, simulate_thermal
 from .workload import simulate_workload, tick_clock
 
 
@@ -82,34 +82,53 @@ def generate(config: Union[SimConfig, str, None] = None, *, strict: bool = True,
             raise ValueError(f"util_override must have shape {util_all.shape}")
         util_all = util_override
     time_all, hod_all, dow_all = tick_clock(cfg)
-    ts_all = supply_temperature(cfg, hod_all)
+    ta_all = ambient_temperature(cfg, hod_all)
 
-    hw = build_hardware(cfg, chips, servers)
+    hw = build_hardware(cfg, chips, servers, racks)
     ss = build_state_space(cfg, hw)
-    sim = simulate_thermal(cfg, hw, ss, util_all, ts_all)
+    sim = simulate_thermal(cfg, hw, ss, util_all, ta_all)
     b = cfg.burn_ticks
     temp_true = sim["temp"][b:]
     temp_obs = observe(cfg, hw, temp_true)
+    hier = hierarchy_graph(chips, racks)
+    loop = sim["loop"][b:]
+    is_rack, is_cdu = hw.loop_level == LEVEL_RACK, hw.loop_level == LEVEL_CDU
+    facility = int(np.flatnonzero(hw.loop_level == LEVEL_FACILITY)[0])
 
     chips = chips.assign(R_k_per_w=hw.R, C_j_per_k=hw.C, sensor_offset_c=hw.sensor_offset,
-                         airflow_m3s=hw.airflow[hw.server_of])
-    servers = servers.assign(airflow_m3s=hw.airflow)
+                         coolant_flow_lpm=hw.flow_lpm[hw.server_of])
+    servers = servers.assign(coolant_flow_lpm=hw.flow_lpm)
+    racks = racks.assign(n_chips=hw.loop_members[is_rack].sum(axis=1), loop_r_k_per_w=hw.loop_r[is_rack],
+                         loop_tau_s=hw.loop_tau[is_rack])
+    cdus = build_cdu_table(racks).assign(n_chips=hw.loop_members[is_cdu].sum(axis=1),
+                                         loop_r_k_per_w=hw.loop_r[is_cdu], loop_tau_s=hw.loop_tau[is_cdu])
 
     arrays: Dict[str, np.ndarray] = dict(
         time_s=time_all[b:].astype(np.float64),
         hour_of_day=hod_all[b:],
         day_of_week=dow_all[b:].astype(np.int8),
-        t_supply=ts_all[b:],
+        t_ambient=ta_all[b:],
         util=util_all[b:],
         power=sim["power"][b:],
         temp_true=temp_true,
         temp_obs=temp_obs,
         throttle=sim["throttle"][b:],
+        t_rack=loop[:, is_rack],
+        t_cdu=loop[:, is_cdu],
+        t_facility=loop[:, facility],
         t_inlet=sim["t_inlet"][b:],
         t_outlet=sim["t_outlet"][b:],
-        D=hw.D,
         G_cond=hw.G,
         influence=ss.gain,
+        loop_level=hw.loop_level,
+        loop_parent=hw.loop_parent,
+        loop_members=hw.loop_members,
+        loop_resistance=hw.loop_r,
+        loop_tau=hw.loop_tau,
+        loop_influence=ss.loop_gain,
+        hier_node_level=hier["node_level"],
+        hier_edge_index=hier["edge_index"],
+        hier_edge_type=hier["edge_type"],
     )
     for level, g in geo.items():
         arrays[f"geo_{level}_edge_index"] = g["edge_index"]
@@ -118,7 +137,7 @@ def generate(config: Union[SimConfig, str, None] = None, *, strict: bool = True,
     arrays.update(split_indices(cfg))
     arrays = cast_for_storage(arrays)
 
-    ds = Dataset(config=cfg, arrays=arrays, chips=chips, servers=servers, racks=racks, jobs=jobs)
+    ds = Dataset(config=cfg, arrays=arrays, chips=chips, servers=servers, racks=racks, cdus=cdus, jobs=jobs)
     from . import __version__
 
     ds.meta = dict(

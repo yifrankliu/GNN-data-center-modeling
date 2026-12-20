@@ -2,7 +2,6 @@
 
     python -m experiments.run --exp coupling            # one experiment
     python -m experiments.run --exp all --workers 4     # everything (about half an hour on 4 cores)
-    python -m experiments.report                        # tables + plots -> docs/
 
 Each run (dataset x loader settings x model x seed) is stored as one JSON line
 in experiments/results/runs.jsonl, keyed by its specification and the content
@@ -97,8 +96,8 @@ def experiment_specs(exp: str) -> List[Dict[str, Any]]:
                 for m, graph in (("gcn", "geometric"), ("ridge", "geometric")):
                     out.append(spec(exp, target, target, s, m, graph=graph))
     elif exp == "coupling_split":  # which of the two coupling knobs carries the effect?
-        for label, ov in (("recirculation only", {"intra_server_coupling": 0.0}),
-                          ("intra-server only", {"recirculation_scale": 0.0})):
+        for label, ov in (("loops only", {"intra_server_coupling": 0.0}),
+                          ("intra-server only", {"loop_coupling": 0.0})):
             for s in SEEDS:
                 out.append(spec(exp, label, "base", s, "ridge", overrides=ov))
                 for graph in ("none", "geometric"):

@@ -1,5 +1,7 @@
 # Guide for building models on dcsim data
 
+> **Note (19 Dec 2026).** Written for the earlier air-cooled version of the generator. The code is now a liquid-cooled, hierarchical model (see README): `recirculation_scale` is now `loop_coupling`, `include_server_air` is `include_server_coolant`, `t_supply` is `t_ambient`, the `D` matrix is gone, and the numbers below have not been redone.
+
 For the two of you building the real GNN, MLP and ridge models. Ten minutes to read.
 Equations and the full parameter list are in the [README](../README.md); what the quick
 baselines already found is in [results.md](results.md).

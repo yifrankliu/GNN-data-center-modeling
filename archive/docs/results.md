@@ -1,5 +1,7 @@
 # Validation experiments
 
+> **Note (19 Dec 2026).** Written for the earlier air-cooled version of the generator. The code is now a liquid-cooled, hierarchical model (see README): `recirculation_scale` is now `loop_coupling`, `include_server_air` is `include_server_coolant`, `t_supply` is `t_ambient`, the `D` matrix is gone, and the numbers below have not been redone.
+
 These experiments test the *generator*: do its knobs change what simple models can learn, in
 the direction the physics says they should? The three models are deliberately small and
 untuned. They are not the project's final models.
