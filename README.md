@@ -2,7 +2,7 @@
 
 **Frank Liu, Maneet Mehta, Michael Liu** · Yale University
 
-**[Read the full paper (PDF, 10 pages)](S_DS3650_Final_Project.pdf)**
+**[Read the full paper (PDF, 10 pages)](Modeling%20Liquid%20Data%20Center%20Heat%20Flow%20with%20Graph%20Neural%20Nets.pdf)**
 
 ## Summary
 
