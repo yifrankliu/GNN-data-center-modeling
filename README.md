@@ -1,10 +1,183 @@
-# dcsim: synthetic liquid-cooled data-center thermal data
+# Modeling Liquid Data Center Heat Flow with Graph Neural Nets
 
-S&DS 3650 final project. `dcsim` simulates a small liquid-cooled data hall and writes per-chip
-temperature time series, together with the hidden physics that produced them, so that graph
-neural networks can be compared with an MLP on per-chip temperature prediction.
+**Frank Liu, Maneet Mehta, Michael Liu** · Yale University
 
-## What is in this repository
+**[Read the full paper (PDF, 10 pages)](S_DS3650_Final_Project.pdf)**
+
+## Summary
+
+A liquid-cooled data hall is a tree. Chips sit in series on a server's cold-plate line, servers
+share a rack loop, racks share a coolant distribution unit (CDU), and all CDUs reject heat to one
+facility water loop. We ask whether a graph neural network that is given this plumbing as its
+graph predicts each chip's temperature 5 minutes ahead better than MLPs that are not.
+
+On a simulated 128-chip hall, a 4-layer graph convolutional network (GCN) on the plumbing graph
+reaches a test RMSE of **0.31 °C**. A flat MLP with 16 times as many weights gets 1.14 °C, and
+an MLP fed hand-built rack, CDU and hall averages gets 0.37 °C. The same network on a floor-plan
+graph (0.51 °C) or a random graph (0.71 °C) does clearly worse, so the gain comes from the
+plumbing graph and not from the architecture. A trained GCN moves without retraining to a larger
+hall with the same servers (0.36 °C) but fails on a hall with a different server design
+(1.52 °C).
+
+## Results
+
+All numbers are test RMSE of the 5-minute temperature change in °C, as mean ± standard deviation
+over 3 seeds. The target has a standard deviation of 9.0 °C, always predicting "no change" scores
+8.55 °C, and sensor noise puts a floor of about 0.14 °C under any model.
+
+![Test RMSE on the default hall for every model](experiments/results/fig_graph.png)
+
+### 1. Does the plumbing graph help? Yes.
+
+Default hall, 10 training days.
+
+| Model | Test RMSE (°C) | Weights |
+|---|---|---|
+| No change | 8.55 | 0 |
+| Per-chip ridge | 1.63 | 1,792 |
+| Flat MLP | 1.14 ± 0.01 | 296,576 |
+| MLP with hand-built hierarchy features | 0.37 ± 0.00 | 6,657 |
+| GCN, no edges | 0.83 ± 0.00 | 7,137 |
+| GCN, random graph | 0.71 ± 0.00 | 7,137 |
+| GCN, floor-plan graph | 0.51 ± 0.02 | 7,137 |
+| GCN, plumbing graph, one edge type | 0.36 ± 0.03 | 7,393 |
+| **GCN, plumbing graph** | **0.31 ± 0.01** | 18,241 |
+| GCN, true-influence graph | 0.32 ± 0.00 | 7,137 |
+| Up-and-down sweep | 0.30 ± 0.00 | 19,297 |
+
+- The network is held fixed in the six GCN rows and only the graph changes. The floor-plan and
+  random graphs are 1.6 and 2.3 times worse than the plumbing graph.
+- The plumbing graph matches the true-influence graph, which is built from the simulator's
+  hidden physics and which no real operator would have.
+- The hand-built MLP is the strongest baseline and the fairest comparison: it is handed the
+  averages a person who knows the plumbing would engineer. The GCN beats it by a small margin
+  (0.31 against 0.37).
+- Depth matters up to the CDU: 2 layers (reaching the rack) score 0.42, 4 layers (the CDU) 0.31
+  and 6 layers (the whole hall) 0.31.
+
+### 2. Does the GCN need less data? Less than a flat MLP, not less than hand-built features.
+
+| Training days | 1 | 3 | 7 | 10 |
+|---|---|---|---|---|
+| GCN, plumbing graph | 0.47 ± 0.02 | 0.39 ± 0.01 | 0.32 ± 0.00 | 0.31 ± 0.01 |
+| Hand-built MLP | 0.42 ± 0.01 | 0.39 ± 0.00 | 0.37 ± 0.00 | 0.37 ± 0.00 |
+| Flat MLP | 8.53 ± 0.07 | 2.99 ± 0.04 | 1.47 ± 0.01 | 1.14 ± 0.01 |
+| Per-chip ridge | 1.96 | 1.92 | 1.62 | 1.63 |
+
+With one day of data the hand-built MLP is better than the GCN. They tie at three days, and the
+GCN pulls ahead only at seven, while the hand-built MLP stops improving.
+
+### 3. Does a trained model transfer to another hall? Only partly.
+
+Models trained on the default hall were scored on two other halls without retraining.
+
+![Test RMSE on halls B and C, moved against trained there](experiments/results/fig_transfer.png)
+
+| Model | Default hall | Hall B, moved | Hall B, trained there | Hall C, moved | Hall C, trained there |
+|---|---|---|---|---|---|
+| GCN, plumbing graph | 0.31 ± 0.01 | 0.36 ± 0.00 | 0.31 ± 0.00 | **1.52 ± 0.44** | 0.31 ± 0.00 |
+| Up-and-down sweep | 0.30 ± 0.00 | 0.33 ± 0.01 | not run | 0.43 ± 0.03 | not run |
+| Hand-built MLP | 0.37 ± 0.00 | 0.39 ± 0.00 | 0.38 ± 0.00 | 0.79 ± 0.03 | 0.33 ± 0.00 |
+| Flat MLP | 1.14 ± 0.01 | cannot be moved | not run | cannot be moved | not run |
+
+- **Hall B** (192 chips, 3 racks per CDU, same 4-chip servers): transfer works. The moved GCN
+  scores 0.36 against 0.31 when trained there.
+- **Hall C** (120 chips, 3 CDUs, 2-chip servers): transfer fails for the GCN. It scores 1.52,
+  about five times worse than a GCN trained on hall C, with a large spread between seeds. The
+  up-and-down sweep holds up best (0.43).
+- Our suspected cause is the position feature, which scales a chip's slot on its cooling line to
+  between 0 and 1. The last chip of a 2-chip server gets the same value as the last chip of a
+  4-chip server but has one chip heating its coolant instead of three. We have not tested this
+  directly.
+
+## Limitations
+
+- The data are synthetic, and the physics runs along the graph the model is given. The control
+  graphs test whether the graph is what helps, but they cannot show that a real hall behaves
+  this way.
+- The thermal constants are plausible engineering values, not calibrated to a real machine.
+  Loops are lumped into one temperature each and flows are fixed.
+- The halls are small (2 or 3 CDUs) and each is one 14-day run, so the test set is 2 days of
+  one random workload.
+- With 1 or 3 training days the training set contains no weekend, so the training-size
+  experiment mixes sample size with a shift in load pattern.
+- Seeds change the model, not the data. The reported spread does not include variation between
+  simulated halls.
+- Models were tuned lightly: two or three learning rates each, on one seed, with fixed widths.
+
+## How it works
+
+**Task.** From the state of the hall at minute k, predict the change in every chip's sensor
+temperature 5 minutes later. Each chip's inputs are its sensor temperature, utilization, power
+and throttle flag, the load it is scheduled to run over the next 5 minutes, the outdoor
+temperature, time of day, a weekday flag, and its position on its cooling line and in its rack.
+Every model gets the same features, samples and split. The split is chronological: the first 10
+of 14 days train, the next 2 validate, the last 2 test.
+
+**Graph.** One node per chip and one per coolant loop (rack, CDU, facility): 135 nodes for the
+default hall. Neighbouring chips on a cold-plate line are joined, and every child is joined to
+its parent, in both directions. That gives four edge types: downstream, upstream,
+child-to-parent and parent-to-child. Loop nodes start with no features except their level, so a
+model learns what a loop is doing only by adding up the chips below it.
+
+**Model.** A graph convolutional network (Kipf and Welling, 2017) with one weight matrix per
+edge type (Schlichtkrull et al., 2018), hidden width 32, 4 layers:
+
+```math
+h'_v = \mathrm{ReLU}\Big(W_0 h_v + \sum_{r} W_r \sum_{u \to v \text{ of type } r} a_{uv}\, h_u\Big)
+```
+
+where $a_{uv}$ averages over the neighbours of each type. Information moves one hop per layer:
+2 layers reach a chip's rack, 4 its CDU and 6 the whole hall. A second model, the up-and-down
+sweep, passes information once up the tree and once back down with separate weights per level.
+
+**Training.** Every neural model gets the same budget: Adam, batch size 128, weight decay 1e-5,
+60 epochs of 14,400 samples, cosine learning-rate decay, and the weights of the best validation
+epoch. Learning rates were chosen by validation error on one seed
+(`experiments/learning_rates.csv`). No setting was chosen on the test days.
+
+## Reproduce
+
+Python 3.10 or later. The results here were produced with Python 3.13 and PyTorch 2.16 on CPU.
+
+```bash
+pip install -r requirements.txt
+pip install -e .
+pytest                           # tests of the physics, loader, models and experiment scripts
+
+python experiments/run.py        # trains every model for all three experiments, 3 seeds
+python experiments/figures.py    # figures, tables and summary.md from runs.csv
+```
+
+- `python experiments/run.py --list` prints the plan and what is already done, `--only graph`
+  runs one experiment (`graph`, `size` or `transfer`), and `--quick` is a two-epoch smoke test.
+- The full run took about 13 hours of training time on a 10-thread CPU. It is safe to stop and restart:
+  each finished run is appended to `experiments/results/runs.csv` and skipped next time.
+- The results behind the paper are already in the repository: `experiments/results/runs.csv`,
+  the trained weights in `experiments/results/weights/`, and the settings and software versions
+  in `experiments/results/settings.json`. `figures.py` redraws everything from them without
+  retraining.
+- The three datasets (`base`, `layout_b`, `layout_c`) are frozen in `data/`. Their SHA-256
+  fingerprints are in `dcsim/frozen_datasets.json`, and loading one by name stops with an error
+  if the data do not match. To check your copy:
+
+```bash
+python -c "import dcsim; [dcsim.load_dataset(n) for n in ('base','layout_b','layout_c')]; print('ok')"
+```
+
+To use the pieces directly:
+
+```python
+import dcsim
+ds = dcsim.generate(preset="base")                                  # simulate a hall, a few seconds
+data, arrays, ds = dcsim.load_dataset("base", graph="hierarchy")    # features, targets and a graph
+
+from models import prepare, run_model
+prep = prepare("base")                                   # the fixed task every model shares
+print(run_model("typed_gcn", prep)["rmse"])              # train, select on validation, score on test
+```
+
+## Repository layout
 
 ```
 dcsim/                 the data generator (a Python package)
@@ -12,7 +185,7 @@ dcsim/                 the data generator (a Python package)
   layout.py            chip / server / rack / CDU tables, the cooling-loop tree, the graphs
   workload.py          job arrivals and the scheduler -> chip utilization per minute
   thermal.py           the physics: chips, cold plates, rack / CDU / facility loops
-  generator.py         generate(): runs the four steps below and returns a Dataset
+  generator.py         generate(): runs the simulation and returns a Dataset
   dataset.py           the Dataset object and its save / load folder format
   checks.py            sanity checks run on every generated dataset
   loader.py            load_dataset(): turns a Dataset into features, targets and a graph
@@ -24,17 +197,17 @@ models/                the models and their training
   train.py             one training loop, scoring, run_model()
 experiments/
   run.py               trains every model for the three experiments, seed by seed -> results/runs.csv
-  figures.py           turns results/runs.csv into the figures and LaTeX tables of the report
-  results/             runs.csv, settings.json, fig_*.pdf, tab_*.tex, summary.md (written by the two scripts)
+  figures.py           turns results/runs.csv into the figures and LaTeX tables of the paper
+  results/             runs.csv, settings.json, weights/, fig_*, tab_*.tex, numbers.tex, summary.md
+  learning_rates.csv   the learning-rate candidates and their validation errors
   hierarchy_figure.py  draws hierarchy.png
-  hierarchy.png        figure: the coupling is nested by the cooling hierarchy
 data/                  the three frozen datasets (base, layout_b, layout_c)
 tests/                 tests of the physics, the checks, the loader, the models and the experiment scripts
-report/                LaTeX template for the write-up
-archive/               everything that is not needed for the project (see archive/README.md)
 ```
 
-## The pipeline
+## The simulator
+
+One dataset is one liquid-cooled hall simulated for 14 days at one sample per minute.
 
 1. **Workload** (`workload.py`). Jobs arrive at random, more of them on weekdays 9 to 5. Each
    takes 1 to 8 chips for a median of 20 minutes. A scheduler places them. Output: utilization
@@ -45,60 +218,10 @@ archive/               everything that is not needed for the project (see archiv
    and white noise.
 4. **Dataset** (`generator.py`, `dataset.py`, `checks.py`). Arrays, tables, the hidden truth
    and a chronological train / validation / test split, checked for sanity.
-5. **Loader** (`loader.py`). Builds the supervised problem: features of minute k, target =
-   temperature change `horizon` minutes later, and the chosen graph.
-6. **Models** (`models/`). `prepare()` fixes the task for every model; `run_model()` trains
-   one on the training days, picks the best epoch on the validation days and reports test
-   error in deg C.
 
-```python
-import dcsim
-ds = dcsim.generate(preset="base")                       # steps 1-4, about 2 s
-data, arrays, ds = dcsim.load_dataset("base", graph="hierarchy")   # step 5 (caches under data/)
-
-from models import prepare, run_model
-prep = prepare("base")                                   # steps 1-5 for the fixed task
-print(run_model("typed_gcn", prep)["rmse"])              # step 6
-```
-
-```bash
-pip install -r requirements.txt && pip install -e .
-pytest                                           # about 90 s
-python experiments/hierarchy_figure.py
-```
-
-The three datasets the experiments use (`base`, `layout_b`, `layout_c`) are frozen: their
-fingerprints are in `dcsim/frozen_datasets.json`, and loading one by name stops with an error
-if the data do not match. To check your copy:
-
-```bash
-python -c "import dcsim; [dcsim.load_dataset(n) for n in ('base','layout_b','layout_c')]; print('ok')"
-```
-
-## The experiments
-
-```bash
-python experiments/run.py            # all three experiments, 3 seeds; safe to stop and restart
-python experiments/run.py --list     # the plan and what is already done
-python experiments/figures.py        # figures, tables and summary.md from what has finished
-```
-
-| Experiment | What is trained | Question |
-|---|---|---|
-| `graph` | every model on the default hall, 10 training days: the baselines, the same 4-layer GCN on no / random / floor-plan / plumbing / true-influence graphs, 2 and 6 layers, one edge type, the two sweep models | does the plumbing graph help, and is it the graph or the architecture? |
-| `size` | ridge, flat MLP, hand-built MLP and the GCN on 1, 3 and 7 training days | does the graph model need less data? |
-| `transfer` | models trained on the default hall scored on halls B and C, next to the same models trained there | does a trained model move to another hall? |
-
-Every neural model gets the same budget (Adam, batch 128, 60 epochs of 14 400 samples, cosine
-learning-rate decay, best validation epoch). Seeds are the outer loop, so the first pass gives a
-complete set of results and later seeds add error bars. Each finished run is appended to
-`experiments/results/runs.csv`; a run that is already there is skipped.
-
-## The model
-
-Layout A is 2 CDUs x 2 racks x 8 servers x 4 chips = 128 chips. The chips of a server sit in
-series on one cold-plate line. Racks share a CDU; all CDUs share the facility water loop,
-which rejects heat through a cooling tower.
+The default hall (layout A) is 2 CDUs x 2 racks x 8 servers x 4 chips = 128 chips. The chips of
+a server sit in series on one cold-plate line. Racks share a CDU, and all CDUs share the
+facility water loop, which rejects heat through a cooling tower.
 
 ```
 P_i         = P_idle + (P_max - P_idle) * u_i                        chip power (150 to 1000 W)
@@ -110,20 +233,23 @@ tau_n dtheta_n/dt = theta_parent(n) + r_n * Q_n - theta_n            one per rac
 ```
 
 `Q_n` is the heat from every chip below loop n. The parent of a rack is its CDU, of a CDU the
-facility loop, and of the facility loop the outdoor wet-bulb temperature. At full load a rack
-sits 1.5 C above its CDU, a CDU 4 C above the facility water and the facility water 4 C above
-ambient, with lags of 1, 5 and 30 minutes. A chip throttles to 70 % power above 90 C.
+facility loop, and of the facility loop the outdoor temperature. At full load a rack sits 1.5 °C
+above its CDU, a CDU 4 °C above the facility water and the facility water 4 °C above ambient,
+with lags of 1, 5 and 30 minutes. A chip throttles to 70 % power above 90 °C, which never
+happens in the three frozen datasets (the hottest chip reaches 87.8 °C).
 
-The result is nested coupling: how much one chip warms another depends on the lowest loop
-they share (same rack > same CDU > same hall), plus preheat for a chip downstream on the same
-line. `experiments/hierarchy.png` shows it.
+The result is nested coupling: how much one chip warms another depends on the lowest loop they
+share (same rack > same CDU > same hall), plus preheat for a chip downstream on the same line.
+Per kW dissipated in one chip, a chip after it on the same line warms by 2.5 to 3.8 °C, a chip
+elsewhere in its rack by 0.14 °C, one on the same CDU by 0.09 °C and any other chip by 0.03 °C.
+About a quarter of a chip's temperature rise above outdoors is caused by other chips.
 
 ![The coupling is nested by the cooling hierarchy](experiments/hierarchy.png)
 
-Simplifications: loops are lumped (no pipe-flow or pump model, fixed flows); the rack term is
-a stand-in for what a rack shares; the facility loop sees the chips' heat without the CDU lag.
+Simplifications: loops are lumped (no pipe-flow or pump model, fixed flows), the rack term is a
+stand-in for what a rack shares, and the facility loop sees the chips' heat without the CDU lag.
 
-## Settings that matter
+### Settings that matter
 
 All settings are fields of `dcsim.SimConfig` (see `config.py` for the rest) and can be passed
 to `generate(...)` or `load_dataset({...})`.
@@ -134,7 +260,7 @@ to `generate(...)` or `load_dataset({...})`.
 | `rack_coupling`, `cdu_coupling`, `facility_coupling` | 1.0 | the same, one level at a time |
 | `intra_server_coupling` | 1.0 | multiplier on coolant preheat and chip-chip conduction |
 | `heterogeneity` | 0.02 | spread of per-chip and per-loop hardware constants |
-| `sensor_noise` | 0.1 | sensor noise, deg C |
+| `sensor_noise` | 0.1 | sensor noise, °C |
 | `layout` | A | `A` 2 CDUs x 2 racks, 128 chips; `B` 2 CDUs x 3 racks, 192 chips; `C` 3 CDUs x 2 racks, 120 chips |
 | `days` | 14 | simulated length |
 | `seed` | 3650 | |
@@ -142,7 +268,7 @@ to `generate(...)` or `load_dataset({...})`.
 Presets: `base`, `coupling_zero`, `coupling_low`, `coupling_high` (both coupling knobs at 0,
 0.5, 2), `hetero_zero`, `hetero_high`, `layout_b`, `layout_c`.
 
-## Loader options
+### Loader options
 
 `load_dataset(name_or_params, level, graph, train_days, horizon, target, ...)`
 
@@ -158,21 +284,16 @@ Presets: `base`, `coupling_zero`, `coupling_low`, `coupling_high` (both coupling
 - `horizon`: minutes ahead. `target`: `delta_temp` or `temp`.
 - `include_loop_sensors`, `include_server_coolant`: add loop or coolant temperatures as features.
 
-## The task and the models (`models/`)
+### Model names in the code
 
-**Task.** From the state at minute k (each chip's sensor temperature, load and power, ambient
-temperature, time of day, position) and the load schedule for the next 5 minutes, predict
-each chip's temperature change 5 minutes later. Every model gets the same features, the same
-samples and the same split. Error is test RMSE in deg C.
-
-| name | what it is | why it is there |
+| name | what it is | name in the results above |
 |---|---|---|
-| `persistence` | predicts no change | trivial reference |
-| `ridge` | one linear model per chip on its own features | what a chip can do alone |
-| `flat_mlp` | every chip's features in one vector, one output per chip | the "general MLP": all the information, no structure, tied to one layout |
-| `agg_mlp` | one MLP shared by all chips, fed rack / CDU / hall averages and the upstream sum | hand-built hierarchy features: the strong baseline |
-| `typed_gcn` | message passing on a graph, one weight matrix per edge type, 4 layers | the main model |
-| `updown` | one sweep up the hierarchy, one sweep down | the level-by-level variant |
+| `persistence` | predicts no change | No change |
+| `ridge` | one linear model per chip on its own features | Per-chip ridge |
+| `flat_mlp` | every chip's features in one vector, one output per chip; tied to one layout | Flat MLP |
+| `agg_mlp` | one MLP shared by all chips, fed rack / CDU / hall averages and the upstream sum | MLP with hand-built hierarchy features |
+| `typed_gcn` | message passing on a graph, one weight matrix per edge type, 4 layers | GCN |
+| `updown` | one sweep up the hierarchy, one sweep down | Up-and-down sweep |
 
 Options of `run_model`:
 
@@ -181,13 +302,23 @@ Options of `run_model`:
   `TrainConfig(layers=...)` sets the depth.
 - `updown`: `down=False` keeps only the upward sweep.
 
-On the hierarchy graph the rack, CDU and facility nodes start with no information except
-their level, so a graph model has to add up the chips below a node by passing messages.
-Information moves one hop per layer: 2 layers reach the rack, 4 the CDU, 6 the facility loop
-(`tests/test_models.py` checks this exactly). The graph models and `agg_mlp` have no weights
-that depend on the number of chips and can be moved to another layout; `flat_mlp` cannot.
+The graph models and `agg_mlp` have no weights that depend on the number of chips and can be
+moved to another layout; `flat_mlp` cannot. `tests/test_models.py` checks the reach of an
+L-layer network exactly: perturbing a chip beyond its reach changes the output by exactly zero.
 
-## Note on AI use
+## References
 
-The code in this repository was written with Claude. The course guideline requires the first
-three pages of the report to be written without AI.
+1. J. Gilmer, S. S. Schoenholz, P. F. Riley, O. Vinyals and G. E. Dahl. Neural Message Passing
+   for Quantum Chemistry. ICML 2017.
+2. T. N. Kipf and M. Welling. Semi-Supervised Classification with Graph Convolutional Networks.
+   ICLR 2017.
+3. M. Schlichtkrull, T. N. Kipf, P. Bloem, R. van den Berg, I. Titov and M. Welling. Modeling
+   Relational Data with Graph Convolutional Networks. ESWC 2018.
+
+## Statement on AI use
+
+As stated in Section 5 of the paper, Anthropic's Claude was used in this project. The authors
+decided the idea and scope, narrowed the architecture in discussion with it, and sketched the
+skeleton of the code (the data generator, the physics model, the graph network and the
+baselines). Claude was then used to implement the details and fix bugs. Experiments were run on
+the authors' machines and interpreted by the authors with explanations from AI.
